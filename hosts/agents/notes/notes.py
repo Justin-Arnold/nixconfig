@@ -1223,16 +1223,21 @@ def letter_apart(a, b):
 
 
 def near_sections(sections, name):
-    return [s["name"] for s in sections if s["name"] and s["name"] != name and letter_apart(s["name"], name)]
+    """The sections a letter away from a new one, each as (its name, the new one's)."""
+    return [(s["name"], name) for s in sections if s["name"] and s["name"] != name and letter_apart(s["name"], name)]
 
 
 def near_note(near):
-    """What to say about sections a letter away from new ones: probably one name misheard, so merge, don't drop."""
+    """What to ask about sections a letter away from new ones (Mob and Mom): probably one name misheard, so merge
+    them, which keeps both their items, rather than drop one. It's a question, and ends the reply, since a speaker
+    listens for an answer only after one."""
     if not near:
         return ""
     if len(near) == 1:
-        return f" There's also a {near[0]} section. If one of them was misheard, merging them keeps both their items."
-    return f" There are also {spoken_join(near)} sections. If any were misheard, merging them keeps their items."
+        (old, new), = near
+        return f" There's also a {old} section. Should I merge it with {new}, keeping both their items?"
+    return (f" There are also {spoken_join(old for old, _ in near)} sections. Should I merge "
+            f"{spoken_join(f'{old} with {new}' for old, new in near)}, keeping their items?")
 
 
 def touch_updated(lines):
@@ -1580,7 +1585,7 @@ def add_to_list(agent, list="", item="", items=None, section="", message="", via
            "similar": [x for d in done for x in d["similar"]][:5], "message": add_message(title, done)}
     near = [x for d in done for x in d["near"]]
     if near:
-        out["near_sections"] = near
+        out["near_sections"] = [name for name, _ in near]
     statuses = {d["status"] for d in done}
     out["status"] = done[0]["status"] if len(done) == 1 else "added" if "added" in statuses else \
         "back" if "back" in statuses else "already"
@@ -2101,7 +2106,7 @@ def create_list(agent, name="", aliases=None, sections=None, items=None, separat
            "sections": [s["name"] for s in after if s["name"]], "message": said,
            "items": [{k: d[k] for k in ("item", "status", "section")} for d in done]}
     if near:
-        out["near_sections"] = near
+        out["near_sections"] = [name for name, _ in near]
     if created:
         count_write(agent)
         write_list(p, lines)

@@ -5,7 +5,9 @@ The model gets the package's scripts (hosts/agents/lists-gateway/home-assistant/
 instructions.md under a preamble shaped like Home Assistant's. Its calls go through the gateway's own argument
 handling (gateway.py) to the vault service (notes.py), loaded in-process on a scratch vault seeded for each case,
 so what's checked is what each request leaves in the notes, as well as what was said. A case can go on for more
-turns in the same conversation, like Justin answering "yes" to a question.
+turns in the same conversation, like Justin answering "yes" to a question. Every reply is held to what the Voice PE
+needs: it listens for an answer only after a reply that ends with "?", so a reply asks only when it needs one, with
+the question last, and a case's last reply, once the job's done, asks nothing.
 
 It talks to llama-server directly, through a tunnel, so it needs no key:
 
@@ -25,6 +27,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import statistics
 import subprocess
@@ -242,6 +245,19 @@ def asked(reply):
     return "?" in reply
 
 
+def reply_problems(said):
+    """What would go wrong out loud, in any case: a question the speaker wouldn't wait on, or one it didn't need."""
+    problems = []
+    for n, reply in enumerate(said, 1):
+        if "?" in reply and not reply.rstrip().endswith("?"):
+            problems.append(f"reply {n} asks, but doesn't end with the question")
+        if any(ord(c) >= 0x2600 for c in reply):
+            problems.append(f"reply {n} has an emoji")
+    if said and ("?" in said[-1] or re.search(r"anything else|let me know", said[-1], re.I)):
+        problems.append("it offered more once it was done")
+    return problems
+
+
 def check_christmas(v, said, after, calls):
     problems = []
     if v.lists() != ["Christmas Shopping", "Shopping"]:
@@ -325,6 +341,8 @@ def check_near_name(v, said, after, calls):
         [f"it didn't ask first (lists after turn 1: {sorted(after[0])})"]
     if "Christmas Shopping" not in v.lists() or "Christmas Ideas" not in v.lists():
         problems.append(f"the lists are {v.lists()}")
+    elif [s for s in v.sections("Christmas Shopping") if s]:
+        problems.append(f"it made up people: {v.sections('Christmas Shopping')}")
     return problems
 
 
@@ -416,7 +434,7 @@ def run_case(url, model, name):
             said.append(turn(url, model, vault, messages, text, calls))
             seconds.append(time.monotonic() - started)
             after.append({title: vault.items(title) for title in vault.lists()})
-        problems = check(vault, said, after, calls)
+        problems = check(vault, said, after, calls) + reply_problems(said)
     except Exception as err:  # noqa: BLE001 - a broken run is a failed run, with its reason
         problems = [f"{type(err).__name__}: {err}"]
     finally:

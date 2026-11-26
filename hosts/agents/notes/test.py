@@ -431,7 +431,7 @@ check("separate starts it anyway, with its sections and items in one commit", xs
 mob = ok(call("add_to_list", list="christmas shopping", item="a necklace for mob"))
 check("a new section a letter away from another is pointed out", mob["section"] == "Mob"
       and mob["message"] == "Added Necklace to the Christmas Shopping list, under Mob. There's also a Mom section. "
-                            "If one of them was misheard, merging them keeps both their items."
+                            "Should I merge it with Mob, keeping both their items?"
       and mob["near_sections"] == ["Mom"])
 again = ok(call("create_list", name="Christmas shopping", sections=["Mom", "Dana", "Ruby"],
                 items=["pick out a gift for ruby"]))
