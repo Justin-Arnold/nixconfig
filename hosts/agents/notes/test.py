@@ -288,6 +288,13 @@ check("oat milk overlaps milk", notes.overlaps(W("oat milk"), W("milk")))
 LISTS = VAULT / "02. Areas" / "Lists"
 SHOP = LISTS / "Shopping.md"
 XMAS = LISTS / "Christmas Ideas.md"
+(VAULT / "Recipes").mkdir()
+(VAULT / "Recipes" / "Fish Tacos.md").write_text("---\ntags: [recipe]\n---\n# Fish Tacos\n\nFor two.\n\n"
+                                                "## Ingredients\n\n- 1 lb cod\n- corn tortillas\n\n- limes\n\n"
+                                                "## Steps\n\n- fry the fish\n")
+(VAULT / "Recipe Book.md").write_text("# Breakfast\n\n## Protein Pancakes\n>Make batter\n- 1 banana\n- 4 Eggs\n\n"
+                                      "NEW RECIPES TO TRY\n- https://example.com/x\n\n## Chili\n\nSlow cooker.\n\n"
+                                      "### Ingredients\n- 1 lb ground beef\n- 1 can beans\n\n### Steps\n- brown it\n")
 proc = start(f"{uid}=researcher", LIST_SWEEP_MINUTES="0.04")
 made = ok(call("create_list", name="shopping", aliases=["groceries"]))
 check("create_list makes the note and links it from the area note", made and SHOP.exists()
@@ -355,6 +362,44 @@ for op, args in [("append_to_note", {"path": "02. Areas/Lists/Shopping.md", "tex
                  ("replace_in_note", {"path": "02. Areas/Lists/Shopping.md", "old": "Eggs", "new": "x", "message": "x"})]:
     check(f"{op} is refused in the lists folder", "list operations" in call(op, **args).get("error", ""))
 
+multi = ok(call("add_to_list", list="shopping", items=["bread", "eggs", "jam"]))
+check("several items are added at once, each checked first", multi and multi["status"] == "added"
+      and [(x["item"], x["status"]) for x in multi["items"]] == [("Bread", "added"), ("Eggs", "already"), ("Jam", "added")]
+      and multi["message"] == "Added Bread and Jam to the Shopping list. Eggs is already on it.")
+check("  ...in one commit", "Added: Bread\nAdded: Jam\n" in git("log", "-1", "--format=%b")
+      and git("log", "-1", "--format=%s").strip() == "Add Bread and Jam to Shopping")
+check("item and items together are refused", "not both" in call("add_to_list", list="shopping", item="x",
+                                                                  items=["y"]).get("error", ""))
+none_new = ok(call("add_to_list", list="shopping", items=["bread", "jam"]))
+check("adding only what's there writes nothing", none_new["status"] == "already" and "commit" not in none_new
+      and none_new["message"] == "Bread and Jam are already on the Shopping list.")
+ok(call("add_to_list", list="christmas", items=["a scarf for mom", "a book for sam"]))
+check("each item finds its own section", "## Sam\n\n- [ ] Necklace\n- [ ] Earrings\n- [ ] Book\n\n## Mom\n\n"
+      "- [ ] Airtags\n- [ ] Scarf\n" in XMAS.read_text())
+both = ok(call("tick_off_list", list="shopping", item="bread and jam"))
+check("'bread and jam' ticks off both, when both are on the list", both["status"] == "removed"
+      and both["message"] == "Ticked Bread and Jam off the Shopping list."
+      and "Bread" not in SHOP.read_text() and "Jam" not in SHOP.read_text())
+partly = ok(call("tick_off_list", list="shopping", items=["food for the dog", "caviar"]))
+check("ticking several off says what wasn't there", partly["message"] ==
+      "Ticked Food for the dog off the Shopping list. Caviar isn't on it.")
+
+tacos = ok(call("find_recipe", query="things for tacos"))
+check("find_recipe finds a recipe note by its title, with the list under Ingredients", tacos and
+      [r["title"] for r in tacos["recipes"]] == ["Fish Tacos"]
+      and tacos["recipes"][0]["ingredients"] == ["1 lb cod", "corn tortillas", "limes"]
+      and tacos["message"] == "Found Fish Tacos in your recipes.")
+chili = ok(call("find_recipe", query="chili"))
+check("  ...and a recipe in the Recipe Book, by its Ingredients heading", chili["recipes"] and
+      chili["recipes"][0]["title"] == "Chili" and chili["recipes"][0]["ingredients"] == ["1 lb ground beef", "1 can beans"])
+pancakes = ok(call("find_recipe", query="protein pancakes"))
+check("  ...or by the list right under its heading, and no further", pancakes["recipes"][0]["ingredients"]
+      == ["1 banana", "4 Eggs"])
+check("  ...while a recipe's own Steps heading isn't a recipe, nor a heading with recipes under it",
+      not ok(call("find_recipe", query="steps"))["recipes"] and not ok(call("find_recipe", query="breakfast"))["recipes"])
+check("  ...and says when there's none", ok(call("find_recipe", query="lasagna"))["message"]
+      == "There's no recipe for lasagna in your notes.")
+
 SHOP.write_text(SHOP.read_text().replace("- [ ] Oat milk", "- [x] Oat milk"))
 back = ok(call("add_to_list", list="shopping", item="oat milk"))
 check("adding what was ticked in Obsidian puts it back", back["status"] == "back" and "- [ ] Oat milk" in SHOP.read_text())
@@ -374,6 +419,7 @@ proc = start("1=coordinator", NOTES_LIST_CALLERS=f"{uid}=lists-gateway")
 check("a list-only caller can't use the other operations", "only use the list operations" in
       call("list_notes").get("error", ""))
 check("  ...says which client it's for", "via" in call("add_to_list", list="shopping", item="bread").get("error", ""))
+check("  ...can look up recipes", ok(call("find_recipe", query="tacos", via="ha"))["recipes"][0]["title"] == "Fish Tacos")
 bread = ok(call("add_to_list", list="shopping", item="bread", via="ha"))
 check("  ...and its adds are its own, for that client", bread and bread["status"] == "added"
       and git("log", "-1", "--format=%an|%ae").strip() == "Lists gateway|lists-gateway@lists.invalid"

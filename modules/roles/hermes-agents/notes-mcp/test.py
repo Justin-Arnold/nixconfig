@@ -95,10 +95,10 @@ proc, send, wait_for, init = session({"NOTES_SOCKET": str(SOCK), "NOTES_CALL_LOG
 check("it answers initialize", bool(init) and init.get("result", {}).get("serverInfo", {}).get("name") == "notes")
 send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 tools = {t["name"]: t for t in (wait_for(2) or {}).get("result", {}).get("tools", [])}
-READS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list"]
+READS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list", "find_recipe"]
 WRITES = ["create_note", "append_to_note", "replace_in_note", "rewrite_note", "move_note", "add_to_list",
           "tick_off_list", "create_list"]
-check("it lists the fifteen tools", set(tools) == set(READS + WRITES))
+check("it lists the sixteen tools", set(tools) == set(READS + WRITES))
 check("the read tools are marked read-only and the write tools aren't",
       all(tools[t]["annotations"]["readOnlyHint"] for t in READS)
       and not any(tools[t]["annotations"]["readOnlyHint"] for t in WRITES))
@@ -116,7 +116,11 @@ check("a write forwards every argument", requests[-1]["args"] == {"path": "inbox
                                                                   "heading": "", "create": False})
 call(send, wait_for, 6, "add_to_list", {"list": "shopping", "item": "milk"})
 check("an add forwards the list and item, defaults filled in", requests[-1] == {
-    "op": "add_to_list", "args": {"list": "shopping", "item": "milk", "section": "", "message": ""}})
+    "op": "add_to_list", "args": {"list": "shopping", "item": "milk", "items": [], "section": "", "message": ""}})
+call(send, wait_for, 9, "add_to_list", {"list": "shopping", "items": ["milk", "eggs"]})
+check("  ...or several items", requests[-1]["args"]["items"] == ["milk", "eggs"] and requests[-1]["args"]["item"] == "")
+call(send, wait_for, 10, "find_recipe", {"query": "tacos"})
+check("find_recipe forwards its query", requests[-1] == {"op": "find_recipe", "args": {"query": "tacos"}})
 call(send, wait_for, 7, "create_list", {"name": "Christmas Ideas"})
 check("create_list sends no aliases as an empty list", requests[-1]["args"] == {"name": "Christmas Ideas",
                                                                                 "aliases": [], "message": ""})

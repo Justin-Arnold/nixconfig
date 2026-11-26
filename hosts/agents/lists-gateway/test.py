@@ -115,6 +115,13 @@ check("a body that's too big is refused", status == 413)
 status, body = request("POST", "/v1/add_to_list", {"list": "hardware", "item": "nails"})
 check("the vault's refusal is 200, so Home Assistant says it", status == 200 and body["ok"] is False
       and body["say"] == "There's no hardware list. Your list is Shopping.")
+request("POST", "/v1/add_to_list", {"list": "shopping", "items": ["milk", "eggs"]})
+check("several items are passed on as a list", requests[-1]["args"] == {"list": "shopping", "items": ["milk", "eggs"],
+                                                                         "via": "ha"})
+status, body = request("POST", "/v1/add_to_list", {"list": "shopping", "items": "milk"})
+check("items that aren't a list are refused", body["ok"] is False and "list" in body["say"])
+request("POST", "/v1/find_recipe", {"query": "tacos"})
+check("find_recipe is passed on", requests[-1] == {"op": "find_recipe", "args": {"query": "tacos", "via": "ha"}})
 status, body = request("POST", "/v1/create_list", {"name": "Christmas ideas", "aliases": ["xmas"]})
 check("create_list passes its aliases on", requests[-1]["args"] == {"name": "Christmas ideas", "aliases": ["xmas"],
                                                                      "via": "ha"})

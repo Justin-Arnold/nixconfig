@@ -57,7 +57,8 @@ let
 
   # The notes server's env, its tools, and where the vault's socket may be.
   notesEnv = [ "NOTES_CALL_LOG" "NOTES_SOCKET" ];
-  notesReadTools = [ "search_notes" "read_note" "list_notes" "backlinks" "note_history" "lists" "read_list" ];
+  notesReadTools = [ "search_notes" "read_note" "list_notes" "backlinks" "note_history" "lists" "read_list"
+    "find_recipe" ];
   notesWriteTools = [ "create_note" "append_to_note" "replace_in_note" "rewrite_note" "move_note"
     "add_to_list" "tick_off_list" "create_list" ];
   unixSocket = path: builtins.match "/run/[a-z0-9-]+/[a-z0-9-]+\\.sock" path != null;

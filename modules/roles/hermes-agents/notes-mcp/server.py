@@ -13,8 +13,8 @@ Write tools: create_note, append_to_note, replace_in_note, rewrite_note,
 move_note. There's no delete: a note that's done moves to Archive/.
 
 List tools, for Justin's lists (shopping, gift ideas), which the note tools
-refuse to change: lists and read_list read; add_to_list, tick_off_list and
-create_list write. The service checks an item isn't on a list already
+refuse to change: lists, read_list and find_recipe (a recipe's ingredients)
+read; add_to_list, tick_off_list and create_list write. The service checks an item isn't on a list already
 before adding it.
 
 The call log gets each call's id, tool and outcome, never a path, a query
@@ -87,18 +87,23 @@ DESCRIPTIONS.update({
     "lists": f"""Justin's lists: each one's name, path, aliases, sections and how many items are on it. {LISTS}""",
     "read_list": f"""What's on one list, by section (a list can have a section per person, like `Sam` on \
 Christmas Ideas). With item, whether that item is on it, as found (or null) and any similar items. {LISTS}""",
-    "add_to_list": f"""Add one item to a list. It checks first: an item that's already there (the same words, \
-a plural, or a typo) changes nothing and status is "already"; one ticked off in Obsidian but not cleared yet is \
-put back ("back"). Otherwise status is "added", with any similar items (milk next to oat milk) in similar. section \
-puts it under that `##` heading, made if it's missing; without one, "necklace for Sam" goes under Sam on a list \
-that has sections or is empty. {LISTS} {LIST_WRITES}""",
-    "tick_off_list": f"""Tick an item off a list, which removes its line (Justin bought it, or it's done). \
-status "missing" says it wasn't on the list. {LISTS} {LIST_WRITES}""",
+    "add_to_list": f"""Add an item to a list, or several with items (one per entry: "milk", "eggs"; "mac and \
+cheese" is one). Each is checked first: one that's already there (the same words, a plural, or a typo) changes \
+nothing and its status is "already"; one ticked off in Obsidian but not cleared yet is put back ("back"); otherwise \
+it's "added", with any similar items (milk next to oat milk) in similar. All of it is one commit. section puts them \
+under that `##` heading, made if it's missing; without one, "necklace for Sam" goes under Sam on a list that has \
+sections or is empty. {LISTS} {LIST_WRITES}""",
+    "tick_off_list": f"""Tick an item off a list, or several with items, which removes their lines (Justin \
+bought them, or they're done). Each one's status "missing" says it wasn't on the list. {LISTS} {LIST_WRITES}""",
+    "find_recipe": f"""Find Justin's recipes by name ("tacos", "chili"), with each one's ingredients: notes \
+tagged recipe, and the recipes in his Recipe Book. Up to three, best first; match says how close. Use it before \
+adding what a meal needs, and say when he has no recipe for it. {LISTS}""",
     "create_list": f"""Start a new list called name, with up to 5 aliases (other names Justin might say). \
 It's linked from `02. Areas/Lists/Lists.md`. Refused if a list has that name or alias already. Start one only when \
 Justin asks for it. {LISTS} {LIST_WRITES}""",
 })
-READ_TOOLS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list"]
+READ_TOOLS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list",
+              "find_recipe"]
 
 
 class Refused(Exception):
@@ -225,12 +230,18 @@ def main():
         return answer("read_list", list=list, item=item)
 
     @tool("add_to_list", "Add to a list")
-    def add_to_list(list: str, item: str, section: str = "", message: str = "") -> str:
-        return answer("add_to_list", list=list, item=item, section=section, message=message)
+    def add_to_list(list: str, item: str = "", items: list[str] | None = None, section: str = "",
+                    message: str = "") -> str:
+        return answer("add_to_list", list=list, item=item, items=items or [], section=section, message=message)
 
     @tool("tick_off_list", "Tick off a list item", destructive=True)
-    def tick_off_list(list: str, item: str, section: str = "", message: str = "") -> str:
-        return answer("tick_off_list", list=list, item=item, section=section, message=message)
+    def tick_off_list(list: str, item: str = "", items: list[str] | None = None, section: str = "",
+                      message: str = "") -> str:
+        return answer("tick_off_list", list=list, item=item, items=items or [], section=section, message=message)
+
+    @tool("find_recipe", "Find a recipe")
+    def find_recipe(query: str) -> str:
+        return answer("find_recipe", query=query)
 
     @tool("create_list", "Start a list")
     def create_list(name: str, aliases: list[str] | None = None, message: str = "") -> str:

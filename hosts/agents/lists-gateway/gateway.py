@@ -15,8 +15,9 @@ with.
   GET  /health   whether the gateway is up (it doesn't ask the vault)
 
 The operations are lists, read_list (list, item), add_to_list and
-tick_off_list (list, item, section) and create_list (name, aliases). A
-refusal is still 200, with ok false and say giving the reason, so Home
+tick_off_list (list, item or items, section), create_list (name, aliases)
+and find_recipe (query): a recipe's ingredients, for "add what I need for
+tacos". It can read nothing else. A refusal is still 200, with ok false and say giving the reason, so Home
 Assistant speaks it. A missing or wrong key is 401, and an unknown path 404.
 
 It logs one line per request: the client, the operation and the outcome,
@@ -39,10 +40,12 @@ SOCKET = os.environ.get("NOTES_SOCKET", "/run/notes/notes.sock")
 ARGS = {
     "lists": set(),
     "read_list": {"list", "item"},
-    "add_to_list": {"list", "item", "section"},
-    "tick_off_list": {"list", "item", "section"},
+    "add_to_list": {"list", "item", "items", "section"},
+    "tick_off_list": {"list", "item", "items", "section"},
     "create_list": {"name", "aliases"},
+    "find_recipe": {"query"},
 }
+LISTS = {"aliases", "items"}
 MAX_BODY = 16_384
 MAX_REPLY = 2_000_000
 DEADLINE = 20
@@ -90,10 +93,10 @@ def arguments(op, body):
         raise ValueError(f"{op} doesn't take {', '.join(sorted(extra))}.")
     args = {}
     for key, value in body.items():
-        if key == "aliases":
-            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                raise ValueError("aliases is a list of names.")
-            args[key] = value
+        if key in LISTS:
+            if not isinstance(value, list) or not all(isinstance(v, (str, int, float)) for v in value):
+                raise ValueError(f"{key} is a list of names.")
+            args[key] = [str(v) for v in value]
         elif value is None:
             continue
         elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
