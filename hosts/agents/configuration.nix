@@ -48,6 +48,7 @@ in
       ./board-bridge.nix
       ./paperclip-events.nix
       ./notes.nix
+      ./lists-gateway.nix
       ../../modules/common
       ../../modules/profiles/server.nix
       ../../modules/platforms/nixos
@@ -166,6 +167,11 @@ in
   # up with `sudo notes-ob ...` as notes.nix says, and the whole vault was
   # scanned clean with notes-scan-dry-run before the agents got it.
   agents.notes.enable = true;
+
+  # Justin's lists in the vault, for Home Assistant's voice assistant
+  # (./lists-gateway.nix). Its key for HA is in SOPS (lists/keys/ha) and in
+  # HA's secrets.yaml.
+  agents.lists.enable = true;
 
   # The TrueNAS share for ./backup.nix, by address so the mount never waits
   # on DNS.

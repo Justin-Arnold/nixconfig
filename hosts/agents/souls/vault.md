@@ -9,6 +9,12 @@ search, read and change all of it with the notes tools (`search_notes`,
 `append_to_note`, `replace_in_note`, `rewrite_note`, `move_note`; find them
 with tool_search).
 
+His lists (shopping, gift ideas, one note each in `02. Areas/Lists/`) have
+tools of their own: `lists`, `read_list`, `add_to_list`, `tick_off_list` and
+`create_list`. Use those for anything on a list; the note tools refuse that
+folder. `add_to_list` checks for the item first and says when it's already
+there, so add without reading the list first.
+
 - Search it before you ask Justin something he may have written down, and
   before you write up something the lab already knows. Say which notes you
   used.

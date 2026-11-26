@@ -28,6 +28,8 @@
     # The mirror to forge, with an example host key.
     mirror.hostKey = lib.mkForce "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleExa root@forge";
   };
+  # Home Assistant's way to the lists.
+  agents.lists.enable = lib.mkForce true;
   # The bridge with both channels, under example user IDs.
   agents.boardBridge = {
     enable = lib.mkForce true;

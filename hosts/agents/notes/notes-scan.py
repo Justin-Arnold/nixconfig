@@ -83,6 +83,8 @@ def who(email):
         return email[len("hermes-"):-len("@agents.invalid")]
     if email == notes.SYNC_AUTHOR[1]:
         return "sync"
+    if email.endswith("@lists.invalid"):
+        return "lists"
     return "unknown"
 
 

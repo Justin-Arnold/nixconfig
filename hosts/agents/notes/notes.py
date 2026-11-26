@@ -33,10 +33,17 @@ What it refuses:
 Every file is written to a dot-named temporary file and renamed into place,
 so Sync never uploads half a note.
 
+Justin's lists (shopping, gift ideas) are notes too, changed only through
+the list operations; see "Lists" below. NOTES_LIST_CALLERS names the callers
+that may use those and nothing else: the lists gateway, Home Assistant's way
+in.
+
 Environment: VAULT, STATE_DIR (status.json), NOTES_AGENTS (uid=name,...),
-NOTES_PATTERNS (the Jev server), WATCH_SECONDS (10), WRITES_PER_HOUR (120),
-MAX_NOTE_BYTES (262144), and NOTES_LISTEN, a socket path to bind, only when
-systemd doesn't pass a socket (LISTEN_FDS).
+NOTES_LIST_CALLERS (uid=name,...), NOTES_PATTERNS (the Jev server),
+WATCH_SECONDS (10), WRITES_PER_HOUR (120), MAX_NOTE_BYTES (262144),
+NOTES_LISTS_DIR (02. Areas/Lists), LIST_SWEEP_MINUTES (10), and
+NOTES_LISTEN, a socket path to bind, only when systemd doesn't pass a socket
+(LISTEN_FDS).
 """
 import collections
 import datetime
@@ -711,6 +718,7 @@ def create_note(agent, path="", content="", message=""):
     p = clean_path(path)
     content = text_arg(content, "content", MAX_NOTE_BYTES, empty=True)
     message = message_arg(message)
+    not_a_list(p)
     check_new_path(p, INDEX.notes)
     refuse_secrets(p, "path")
     refuse_secrets(content, "content")
@@ -753,12 +761,14 @@ def append_to_note(agent, path="", text="", message="", heading="", create=False
         if not create:
             raise
         p = clean_path(path)
+        not_a_list(p)
         check_new_path(p, INDEX.notes)
         refuse_secrets(p, "path")
         count_write(agent)
         body = (f"## {heading.strip().lstrip('#').strip()}\n\n" if heading.strip() else "") + addition + "\n"
         write_text(p, body)
         return written(p, save(agent, "append_to_note", [p], message))
+    not_a_list(p)
     current = read_text(p)
     if heading.strip():
         lines = current.split("\n")
@@ -780,6 +790,7 @@ def append_to_note(agent, path="", text="", message="", heading="", create=False
 
 def replace_in_note(agent, path="", old="", new="", message="", replace_all=False):
     p = INDEX.find(path)
+    not_a_list(p)
     old = text_arg(old, "old", MAX_INSERT)
     new = text_arg(new, "new", MAX_INSERT, empty=True)
     message = message_arg(message)
@@ -799,6 +810,7 @@ def replace_in_note(agent, path="", old="", new="", message="", replace_all=Fals
 
 def rewrite_note(agent, path="", content="", revision="", message=""):
     p = INDEX.find(path)
+    not_a_list(p)
     content = text_arg(content, "content", MAX_NOTE_BYTES, empty=True)
     revision = text_arg(revision, "revision", 64)
     message = message_arg(message)
@@ -871,14 +883,523 @@ def move_note(agent, path="", new_path="", message="", update_links=True):
     return {**written(target, commit_id), "moved_from": p, "links_updated": updated}
 
 
+# Lists -------------------------------------------------------------------------
+#
+# Justin's lists (shopping, gift ideas, ...) are notes in LISTS_DIR, one per
+# list: `- [ ] item` lines, under `## Name` headings when a list has sections
+# (a person each, for gift ideas). LISTS_HUB links them all. Every change to
+# a list goes through these operations, from the agents and from Home
+# Assistant (through the lists gateway, a caller that may use nothing else).
+# They find a list by its title or an alias, check an item isn't on it
+# already before adding it, and say what they did in one sentence (message),
+# which Home Assistant speaks.
+#
+# Ticking an item off removes its line. A tick made in Obsidian arrives as
+# `- [x]` and the watch sweeps it out once the note has been quiet for
+# LIST_SWEEP_MINUTES, so lines don't vanish while Justin is still shopping.
+# Each change is one commit with List:, Added: or Removed:, and Via:
+# trailers: the history a later look at buying habits reads.
+
+LISTS_DIR = os.environ.get("NOTES_LISTS_DIR", "02. Areas/Lists").strip().strip("/")
+LISTS_HUB = f"{LISTS_DIR}/Lists.md"
+LIST_SWEEP_MINUTES = float(os.environ.get("LIST_SWEEP_MINUTES", "10"))
+LIST_OPS = ("lists", "read_list", "add_to_list", "tick_off_list", "create_list")
+LIST_ONLY = set()  # callers that may use the list operations and nothing else (NOTES_LIST_CALLERS)
+SWEEP_AUTHOR = ("Lists sweep", "sweep@lists.invalid")
+MAX_ITEM = 200
+MAX_LIST_NAME = 60
+LIST_ITEM = re.compile(r"^[-*+][ \t]+(?:\[([ xX])\][ \t]+)?(.*?)[ \t]*$")
+# Words at the start that don't change what an item is ("some milk", "2 eggs").
+FILLER = {"a", "an", "the", "some", "any", "my", "our", "more", "another", "extra", "few", "couple", "of", "dozen",
+          "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
+# The ones that are also left out of what's written ("a necklace" is written "Necklace").
+SPOKEN_FILLER = {"a", "an", "the", "some", "my", "our"}
+SMALL_WORDS = {"a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
+# What a list's source: says when it was started through the gateway.
+SOURCES = {"ha": "Justin, by voice"}
+
+
+def stem(word):
+    """A crude singular, the same for both forms of most plurals (berries and berry, glasses and glass)."""
+    if len(word) > 4 and word.endswith("ies"):
+        word = word[:-3] + "i"
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
+    if len(word) > 3 and word.endswith("y"):
+        word = word[:-1] + "i"
+    return word
+
+
+def words(text):
+    """(stem, word) pairs to compare by: case, accents, punctuation, plurals and leading filler don't count."""
+    t = unicodedata.normalize("NFKD", str(text).casefold())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"['’]s\b", "", t)
+    raw = re.findall(r"\d+(?:[.,]\d+)?%|[^\W_]+", t)
+    while len(raw) > 1 and (raw[0] in FILLER or re.fullmatch(r"\d+(?:[.,]\d+)?|\d+x|x\d+", raw[0])):
+        raw.pop(0)
+    return [(stem(w), w) for w in raw]
+
+
+def same(a, b):
+    """Whether two items (as words) are the same thing: equal stems, or the same words with a typo in a long one."""
+    if not a or not b:
+        return False
+    if [s for s, _ in a] == [s for s, _ in b]:
+        return True
+    return len(a) == len(b) and all(
+        sa == sb or (min(len(wa), len(wb)) >= 5 and difflib.SequenceMatcher(None, wa, wb).ratio() >= 0.85)
+        for (sa, wa), (sb, wb) in zip(a, b))
+
+
+def overlaps(a, b):
+    """Whether one item's words are all in the other's (milk and oat milk)."""
+    sa, sb = {s for s, _ in a}, {s for s, _ in b}
+    return bool(sa and sb) and (sa <= sb or sb <= sa)
+
+
+def name_words(name):
+    w = words(name)
+    return w[:-1] if len(w) > 1 and w[-1][0] == "list" else w
+
+
+def spoken_join(things):
+    things = list(things)
+    if len(things) <= 1:
+        return "".join(things)
+    return ", ".join(things[:-1]) + " and " + things[-1]
+
+
+def list_phrase(title):
+    return f"the {title}" if title.lower().endswith("list") else f"the {title} list"
+
+
+def sentence(text):
+    return text[:1].upper() + text[1:]
+
+
+def one_line(value, name, limit):
+    text = " ".join(text_arg(value, name, 1000).split())
+    text = re.sub(r"^(?:[-*+>#]+\s*|\[[ xX]\]\s*)+", "", text)
+    w = text.split(" ")
+    while len(w) > 1 and w[0].lower() in SPOKEN_FILLER:
+        w.pop(0)
+    text = " ".join(w).strip()
+    if not text:
+        raise Refused(f"{name} can't be empty")
+    if len(text) > limit:
+        raise Refused(f"{name} is at most {limit} characters")
+    refuse_secrets(text, name)
+    return text
+
+
+def clean_item(value):
+    text = one_line(value, "item", MAX_ITEM)
+    first = text.split(" ")[0]
+    return text[:1].upper() + text[1:] if first.islower() else text
+
+
+def titled(text):
+    """Capitalizes the words of a name said in lowercase ("aunt mary" is "Aunt Mary")."""
+    out = []
+    for n, w in enumerate(text.split(" ")):
+        out.append(w[:1].upper() + w[1:] if w.islower() and (n == 0 or w not in SMALL_WORDS) else w)
+    return " ".join(out)
+
+
+def clean_section(value):
+    return titled(one_line(value, "section", MAX_LIST_NAME))
+
+
+def clean_list_name(value, name="name"):
+    text = one_line(value, name, 300)
+    text = "".join(c for c in text if c not in BAD_CHARS and c != ",").strip(" .")
+    text = re.sub(r"\s+list$", "", text, flags=re.I).strip(" .")
+    if not text:
+        raise Refused(f"{name} can't be empty")
+    if len(text) > MAX_LIST_NAME:
+        raise Refused(f"{name} is at most {MAX_LIST_NAME} characters")
+    text = titled(text)
+    if text.lower() == posixpath.basename(LISTS_HUB)[:-3].lower():
+        raise Refused(f"{text} is the name of the note that links the lists; pick another")
+    return text
+
+
+def in_lists(p):
+    return p.startswith(LISTS_DIR + "/")
+
+
+def not_a_list(p):
+    if in_lists(p):
+        raise Refused(f"{p} is in {LISTS_DIR}/, where notes change only through the list operations "
+                      f"({', '.join(LIST_OPS)})")
+
+
+def list_via(agent, via):
+    """Who a change is for, for the Via: trailer: the gateway says which of its clients; an agent is itself."""
+    via = text_arg(via, "via", 64, empty=True).strip()
+    if agent not in LIST_ONLY:
+        if via:
+            raise Refused("via is set by the lists gateway; leave it out")
+        return agent
+    if not re.fullmatch(r"[a-z0-9-]{1,32}", via):
+        raise Refused("via is the gateway client's name")
+    return via
+
+
+def list_author(agent):
+    if agent in LIST_ONLY:
+        return (agent.replace("-", " ").capitalize(), f"{agent}@lists.invalid")
+    return author_of(agent)
+
+
+def optional_message(message):
+    return message_arg(message) if isinstance(message, str) and message.strip() else ""
+
+
+def all_lists():
+    """path -> meta for every list note."""
+    return {p: INDEX.meta(p) for p in sorted(INDEX.notes)
+            if posixpath.dirname(p) == LISTS_DIR and p != LISTS_HUB}
+
+
+def find_list(name):
+    raw = " ".join(text_arg(name, "list", 300).split())
+    want = name_words(raw)
+    lists = all_lists()
+    names = {p: [m["title"], *m["aliases"]] for p, m in lists.items()}
+    found = [p for p, ns in names.items() if any(same(want, name_words(n)) for n in ns)]
+    if not found:
+        found = [p for p, ns in names.items() if any(overlaps(want, name_words(n)) for n in ns)]
+    if len(found) == 1:
+        return found[0]
+    titles = [lists[p]["title"] for p in (found or lists)]
+    if found:
+        raise Refused(f"Which list: {spoken_join(titles)}?")
+    raise Refused(f"There's no {raw} list. " + (f"Your lists are {spoken_join(titles)}." if len(titles) > 1 else
+                                                f"Your list is {titles[0]}." if titles else "There are no lists yet."))
+
+
+def list_parts(text):
+    """The note's lines, and its sections: the part before any ## heading (named None), then one per heading,
+    each with its items. An item is a top-level `- [ ] text`, `- [x] text` or `- text` line."""
+    lines = text.split("\n")
+    _, start = frontmatter(text)
+    sections = [{"name": None, "line": None, "start": start, "items": []}]
+    fenced = False
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        h = HEADING.match(line)
+        if h:
+            if len(h.group(1)) > 1:
+                sections.append({"name": h.group(2).strip(), "line": i, "start": i + 1, "items": []})
+            continue
+        m = LIST_ITEM.match(line)
+        if m and m.group(2):
+            sections[-1]["items"].append({"line": i, "text": m.group(2), "done": (m.group(1) or " ") != " "})
+    for n, s in enumerate(sections):
+        s["end"] = sections[n + 1]["line"] if n + 1 < len(sections) else len(lines)
+    return lines, sections
+
+
+def item_end(lines, i):
+    """The index after item i's line and the indented lines under it."""
+    j = i + 1
+    while j < len(lines) and lines[j].strip() and lines[j][:1] in " \t":
+        j += 1
+    return j
+
+
+def remove_item(lines, i):
+    del lines[i:item_end(lines, i)]
+    if 0 < i < len(lines) and not lines[i].strip() and not lines[i - 1].strip():
+        del lines[i]
+
+
+def insert_item(lines, section, line):
+    if section["items"]:
+        at = item_end(lines, section["items"][-1]["line"])
+        new = [line] + ([""] if at < len(lines) and HEADING.match(lines[at]) else [])
+    else:
+        at = section["end"]
+        while at > section["start"] and not lines[at - 1].strip():
+            at -= 1
+        new = ([""] if at > 0 and lines[at - 1].strip() else []) + [line] + \
+            ([""] if at < len(lines) and lines[at].strip() else [])
+    lines[at:at] = new
+
+
+def add_section(lines, name, line):
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines += ["", f"## {name}", "", line]
+
+
+def touch_updated(lines):
+    if not lines or lines[0].strip() != "---":
+        return
+    today = datetime.date.today().isoformat()
+    for i in range(1, min(len(lines), 400)):
+        if lines[i].strip() in ("---", "..."):
+            lines.insert(i, f"updated: {today}")
+            return
+        if re.match(r"^updated:", lines[i]):
+            lines[i] = f"updated: {today}"
+            return
+
+
+def save_list(agent, p, lines, subject, trailers):
+    touch_updated(lines)
+    if lines[-1:] != [""]:
+        lines.append("")
+    write_text(p, "\n".join(lines))
+    commit_id = commit([p], list_author(agent), subject, trailers)
+    INDEX.refresh()
+    return commit_id
+
+
+def list_trailers(title, via, tool, agent, **changes):
+    out = [f"List: {title}"]
+    for key, values in changes.items():
+        out += [f"{key}: {redact(v)[0]}" for v in values]
+    out += [f"Via: {via}", f"Tool: {tool}"]
+    if agent not in LIST_ONLY:
+        out.append(f"Agent: {agent}")
+    return "\n".join(out)
+
+
+def find_item(sections, want, section=None):
+    """(section, item) for the item that's the same as want, or None; open items before ticked ones."""
+    pool = [(s, i) for s in sections if section is None or s is section for i in s["items"]]
+    matches = [(s, i) for s, i in pool if same(want, words(i["text"]))]
+    return sorted(matches, key=lambda m: m[1]["done"])[0] if matches else None
+
+
+def find_section(sections, name):
+    want = words(name)
+    return next((s for s in sections if s["name"] and same(want, words(s["name"]))), None)
+
+
+def lists(agent, via=""):
+    list_via(agent, via)
+    out = []
+    for p, m in all_lists().items():
+        _, sections = list_parts(read_text(p))
+        out.append({"name": m["title"], "path": p, "aliases": m["aliases"],
+                    "sections": [s["name"] for s in sections if s["name"]],
+                    "items": sum(not i["done"] for s in sections for i in s["items"])})
+    names = spoken_join(x["name"] for x in out)
+    message = (f"You have {len(out)} lists: {names}." if len(out) > 1 else
+               f"You have one list: {names}." if out else "There are no lists yet.")
+    return {"lists": out, "message": message}
+
+
+def read_list(agent, list="", item="", via=""):
+    list_via(agent, via)
+    p = find_list(list)
+    title = INDEX.meta(p)["title"]
+    _, sections = list_parts(read_text(p))
+    shown = [{"section": s["name"], "items": [redact(i["text"])[0] for i in s["items"] if not i["done"]]}
+             for s in sections]
+    shown = [s for s in shown if s["items"] or s["section"]]
+    out = {"list": title, "path": p, "sections": shown}
+    if str(item).strip():
+        want = words(text_arg(item, "item", 1000))
+        open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
+        hit = find_item(open_sections, want)
+        if hit:
+            s, i = hit
+            where = f", under {s['name']}" if s["name"] else ""
+            out.update(found=redact(i["text"])[0], message=f"Yes, {redact(i['text'])[0]} is on {list_phrase(title)}{where}.")
+        else:
+            near = [redact(i["text"])[0] for s in open_sections for i in s["items"] if overlaps(want, words(i["text"]))]
+            spoken = " ".join(text_arg(item, "item", 1000).split())
+            out.update(found=None, similar=near[:5], message=f"No, {spoken} isn't on {list_phrase(title)}." +
+                       (f" It has {spoken_join(near[:5])}." if near else ""))
+        return out
+    count = sum(len(s["items"]) for s in shown)
+    if not count:
+        out["message"] = f"{sentence(list_phrase(title))} is empty."
+        return out
+    limit, said, parts = 20, 0, []
+    for s in shown:
+        take = s["items"][:max(0, limit - said)]
+        said += len(take)
+        if take:
+            parts.append(spoken_join(take) + (f" under {s['section']}" if s["section"] else ""))
+    more = f", and {count - said} more" if count > said else ""
+    out["message"] = f"{sentence(list_phrase(title))} has " + "; ".join(parts) + more + "."
+    return out
+
+
+def add_to_list(agent, list="", item="", section="", message="", via=""):
+    via = list_via(agent, via)
+    p = find_list(list)
+    meta = INDEX.meta(p)
+    title = meta["title"]
+    text = clean_item(item)
+    name = clean_section(section) if str(section).strip() else ""
+    message = optional_message(message)
+    lines, sections = list_parts(read_text(p))
+    flat = str(meta["fields"].get("sections", "")).strip().lower() in ("false", "no", "off")
+    has_sections = any(s["name"] for s in sections)
+    has_items = any(s["items"] for s in sections)
+    if flat and name:
+        text, name = f"{text} for {name}", ""
+    elif not name and not flat and (has_sections or not has_items):
+        # "necklace for Sam": a section, on a list that has them or is empty.
+        parts = re.split(r"\s+for\s+", text, flags=re.I)
+        if len(parts) > 1 and parts[-1].strip():
+            text, name = clean_item(" for ".join(parts[:-1])), clean_section(parts[-1])
+    target = find_section(sections, name) if name else None
+    want = words(text)
+    hit = find_item(sections, want, target) if (target or not name) else None
+    if hit:
+        s, i = hit
+        where = f", under {s['name']}" if s["name"] else ""
+        if not i["done"]:
+            return {"list": title, "path": p, "status": "already", "item": redact(i["text"])[0], "section": s["name"],
+                    "message": f"{sentence(redact(i['text'])[0])} is already on {list_phrase(title)}{where}."}
+        # Ticked in Obsidian and not swept out yet: put it back.
+        count_write(agent)
+        lines[i["line"]] = re.sub(r"\[[xX]\]", "[ ]", lines[i["line"]], count=1)
+        commit_id = save_list(agent, p, lines, message or f"Put {i['text']} back on {title}",
+                              list_trailers(title, via, "add_to_list", agent, Added=[i["text"]]))
+        return {"list": title, "path": p, "commit": commit_id, "status": "back", "item": i["text"], "section": s["name"],
+                "message": f"{sentence(i['text'])} was ticked off; it's back on {list_phrase(title)}{where}."}
+    pool = [i for s in sections if target is None or s is target for i in s["items"] if not i["done"]]
+    similar = [redact(i["text"])[0] for i in pool if overlaps(want, words(i["text"]))][:5]
+    count_write(agent)
+    line = f"- [ ] {text}"
+    if target:
+        insert_item(lines, target, line)
+    elif name:
+        add_section(lines, name, line)
+    else:
+        insert_item(lines, sections[0], line)
+    where = f", under {target['name'] if target else name}" if name else ""
+    commit_id = save_list(agent, p, lines, message or f"Add {text} to {title}",
+                          list_trailers(title, via, "add_to_list", agent, Added=[text]))
+    return {"list": title, "path": p, "commit": commit_id, "status": "added", "item": text,
+            "section": (target["name"] if target else name) or None, "similar": similar,
+            "message": f"Added {text} to {list_phrase(title)}{where}." +
+                       (f" It also has {spoken_join(similar)}." if similar else "")}
+
+
+def tick_off_list(agent, list="", item="", section="", message="", via=""):
+    via = list_via(agent, via)
+    p = find_list(list)
+    title = INDEX.meta(p)["title"]
+    spoken = " ".join(text_arg(item, "item", 1000).split())
+    message = optional_message(message)
+    lines, sections = list_parts(read_text(p))
+    target = None
+    if str(section).strip():
+        target = find_section(sections, clean_section(section))
+        if not target:
+            return {"list": title, "path": p, "status": "missing",
+                    "message": f"{sentence(list_phrase(title))} has no {section.strip()} section."}
+    want = words(spoken)
+    hit = find_item(sections, want, target)
+    if not hit:
+        near = [(s, i) for s in sections if target is None or s is target for i in s["items"]
+                if overlaps(want, words(i["text"]))]
+        if len(near) == 1:
+            hit = near[0]
+    if not hit:
+        return {"list": title, "path": p, "status": "missing",
+                "message": f"{sentence(spoken)} isn't on {list_phrase(title)}."}
+    s, i = hit
+    count_write(agent)
+    remove_item(lines, i["line"])
+    commit_id = save_list(agent, p, lines, message or f"Tick {i['text']} off {title}",
+                          list_trailers(title, via, "tick_off_list", agent, Removed=[i["text"]]))
+    shown = redact(i["text"])[0]
+    return {"list": title, "path": p, "commit": commit_id, "status": "removed", "item": shown, "section": s["name"],
+            "message": f"Ticked {shown} off {list_phrase(title)}."}
+
+
+def create_list(agent, name="", aliases=None, message="", via=""):
+    via = list_via(agent, via)
+    title = clean_list_name(name)
+    if aliases is None:
+        aliases = []
+    if not isinstance(aliases, list) or len(aliases) > 5:
+        raise Refused("aliases is a list of up to 5 other names")
+    others = [clean_list_name(a, "alias") for a in aliases]
+    message = optional_message(message)
+    for p, m in all_lists().items():
+        if any(same(name_words(x), name_words(n)) for x in [title, *others] for n in [m["title"], *m["aliases"]]):
+            raise Refused(f"There's already {list_phrase(m['title'])}.")
+    p = clean_path(f"{LISTS_DIR}/{title}.md")
+    check_new_path(p, INDEX.notes)
+    today = datetime.date.today().isoformat()
+    source = message or SOURCES.get(via, via)
+    count_write(agent)
+    write_text(p, f"---\ntags: [list]\naliases: [{', '.join(others)}]\nsource: {source}\nupdated: {today}\n---\n"
+                  f"# {title}\n")
+    link = f"- [[{title}]]"
+    if LISTS_HUB in INDEX.notes:
+        hub = read_text(LISTS_HUB).rstrip("\n").split("\n")
+        if link not in hub:
+            hub += ([] if LIST_ITEM.match(hub[-1]) else [""]) + [link]
+            touch_updated(hub)
+            write_text(LISTS_HUB, "\n".join(hub) + "\n")
+    else:
+        write_text(LISTS_HUB, f"---\ntags: []\nsource: {source}\nupdated: {today}\n---\n# Lists\n\n"
+                              f"Justin's lists, one note each. They change through the list operations (the agents' "
+                              f"list tools, and Home Assistant by voice); the vault's AGENTS.md says how.\n\n{link}\n")
+    commit_id = commit([p, LISTS_HUB], list_author(agent), message or f"Start the {title} list",
+                       list_trailers(title, via, "create_list", agent))
+    INDEX.refresh()
+    return {"list": title, "path": p, "commit": commit_id, "status": "created",
+            "message": f"Started a list called {title}."}
+
+
+def sweep_lists():
+    """Removes what was ticked in Obsidian from each list note that's been quiet for LIST_SWEEP_MINUTES."""
+    swept = []
+    for p, m in all_lists().items():
+        lines, sections = list_parts(read_text(p))
+        done = [i for s in sections for i in s["items"] if i["done"]]
+        if not done:
+            continue
+        change = last_change(p)
+        if change and time.time() - datetime.datetime.fromisoformat(change["date"]).timestamp() \
+                < LIST_SWEEP_MINUTES * 60:
+            continue
+        for i in sorted(done, key=lambda i: -i["line"]):
+            remove_item(lines, i["line"])
+        touch_updated(lines)
+        write_text(p, "\n".join(lines) + ("" if lines[-1:] == [""] else "\n"))
+        title = m["title"]
+        trailers = "\n".join([f"List: {title}"] + [f"Removed: {redact(i['text'])[0]}" for i in done]
+                             + ["Via: obsidian", "Tool: sweep"])
+        commit([p], SWEEP_AUTHOR, f"Clear what was ticked off {title}", trailers)
+        swept.append(p)
+    if swept:
+        INDEX.refresh()
+    return swept
+
+
 OPS = {f.__name__: f for f in (search_notes, read_note, list_notes, backlinks, note_history,
-                                create_note, append_to_note, replace_in_note, rewrite_note, move_note)}
+                                create_note, append_to_note, replace_in_note, rewrite_note, move_note,
+                                lists, read_list, add_to_list, tick_off_list, create_list)}
 LOCK = threading.Lock()
 
 
 def handle(agent, request):
     if not isinstance(request, dict) or request.get("op") not in OPS:
         raise Refused(f"unknown request; the operations are {', '.join(OPS)}")
+    if agent in LIST_ONLY and request["op"] not in LIST_OPS:
+        raise Refused(f"this caller may only use the list operations ({', '.join(LIST_OPS)})")
     args = request.get("args") or {}
     if not isinstance(args, dict):
         raise Refused("args is an object")
@@ -894,13 +1415,24 @@ def handle(agent, request):
 
 # Server ------------------------------------------------------------------------
 
-def agents_by_uid():
+def callers(variable):
     out = {}
-    for entry in os.environ.get("NOTES_AGENTS", "").split(","):
+    for entry in os.environ.get(variable, "").split(","):
         if "=" in entry:
             uid, name = entry.split("=", 1)
             out[int(uid)] = name.strip()
     return out
+
+
+def agents_by_uid():
+    """uid -> name for every caller: the agents, then the callers that may only use the list operations."""
+    agents, list_only = callers("NOTES_AGENTS"), callers("NOTES_LIST_CALLERS")
+    clash = (set(agents) & set(list_only)) | (set(agents.values()) & set(list_only.values()))
+    if clash:
+        raise SystemExit(f"notes: {sorted(map(str, clash))} is both an agent and a list-only caller")
+    LIST_ONLY.clear()
+    LIST_ONLY.update(list_only.values())
+    return {**agents, **list_only}
 
 
 def status(**fields):
@@ -963,6 +1495,7 @@ def watch():
             with LOCK:
                 settle()
                 notes = len(INDEX.refresh())
+                sweep_lists()
             status(last_ok=now_iso(), notes=notes)
         except Exception as err:  # noqa: BLE001 - keep watching; status says what went wrong
             print(f"notes: watching the vault: {err}", file=sys.stderr)

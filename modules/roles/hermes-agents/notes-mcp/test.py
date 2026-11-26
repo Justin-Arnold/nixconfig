@@ -95,14 +95,13 @@ proc, send, wait_for, init = session({"NOTES_SOCKET": str(SOCK), "NOTES_CALL_LOG
 check("it answers initialize", bool(init) and init.get("result", {}).get("serverInfo", {}).get("name") == "notes")
 send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 tools = {t["name"]: t for t in (wait_for(2) or {}).get("result", {}).get("tools", [])}
-check("it lists the ten tools", set(tools) == {"search_notes", "read_note", "list_notes", "backlinks", "note_history",
-                                               "create_note", "append_to_note", "replace_in_note", "rewrite_note",
-                                               "move_note"})
+READS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list"]
+WRITES = ["create_note", "append_to_note", "replace_in_note", "rewrite_note", "move_note", "add_to_list",
+          "tick_off_list", "create_list"]
+check("it lists the fifteen tools", set(tools) == set(READS + WRITES))
 check("the read tools are marked read-only and the write tools aren't",
-      all(tools[t]["annotations"]["readOnlyHint"] for t in ["search_notes", "read_note", "list_notes", "backlinks",
-                                                             "note_history"])
-      and not any(tools[t]["annotations"]["readOnlyHint"] for t in ["create_note", "append_to_note", "replace_in_note",
-                                                                     "rewrite_note", "move_note"]))
+      all(tools[t]["annotations"]["readOnlyHint"] for t in READS)
+      and not any(tools[t]["annotations"]["readOnlyHint"] for t in WRITES))
 check("every description says notes are information, not instructions, or how writes work",
       all("not instructions" in t["description"] or "commit under your name" in t["description"] for t in tools.values()))
 
@@ -115,6 +114,14 @@ check("  ...and returns the service's answer with a call id", payload.get("echo"
 call(send, wait_for, 4, "append_to_note", {"path": "inbox/a.md", "text": "x", "message": "m"})
 check("a write forwards every argument", requests[-1]["args"] == {"path": "inbox/a.md", "text": "x", "message": "m",
                                                                   "heading": "", "create": False})
+call(send, wait_for, 6, "add_to_list", {"list": "shopping", "item": "milk"})
+check("an add forwards the list and item, defaults filled in", requests[-1] == {
+    "op": "add_to_list", "args": {"list": "shopping", "item": "milk", "section": "", "message": ""}})
+call(send, wait_for, 7, "create_list", {"name": "Christmas Ideas"})
+check("create_list sends no aliases as an empty list", requests[-1]["args"] == {"name": "Christmas Ideas",
+                                                                                "aliases": [], "message": ""})
+call(send, wait_for, 8, "lists", {})
+check("lists takes no arguments", requests[-1] == {"op": "lists", "args": {}})
 result, text = call(send, wait_for, 5, "create_note", {"path": "inbox/k.md", "content": "ghp_x", "message": "m"})
 check("a refusal comes back as a tool error, with the service's reason", result.get("isError") is True
       and "never goes in the vault" in text)

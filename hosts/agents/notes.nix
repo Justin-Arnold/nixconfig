@@ -12,7 +12,9 @@
 #               agents' users can open, with no network at all. It knows the
 #               caller from the socket, commits each agent's change under its
 #               name in a git repo kept only here, and refuses secrets. The
-#               agents' notes MCP server is its only client.
+#               agents' notes MCP server is its client, and so is the lists
+#               gateway (./lists-gateway.nix), which may use only the list
+#               operations: Justin's lists, for Home Assistant.
 #   notes-scan  every 15 minutes, gitleaks and the service's own checks over
 #               the new commits, Justin's included, waking the monitor with
 #               what they find, the way lab-health does.
@@ -326,6 +328,8 @@ in
           VAULT = vault;
           STATE_DIR = stateDir;
           NOTES_AGENTS = lib.concatStringsSep "," (map (n: "${toString hermes.instances.${n}.uid}=${n}") clients);
+          # Callers that may use the list operations and nothing else.
+          NOTES_LIST_CALLERS = lib.optionalString config.agents.lists.enable "${toString config.agents.lists.uid}=lists-gateway";
           NOTES_PATTERNS = patterns;
           WRITES_PER_HOUR = toString cfg.writesPerHour;
           MAX_NOTE_BYTES = toString cfg.maxNoteBytes;

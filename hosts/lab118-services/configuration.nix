@@ -170,11 +170,11 @@ in
       # Lab DNS points these at the dashboard, agents, inference, automation
       # and Home Assistant VMs (split horizon); public DNS would send them to
       # Pangolin, whose SSO the Beszel agent, Kuma's checks and GitHub's
-      # deliveries can't pass, or for inference and Home Assistant nowhere at
-      # all.
+      # deliveries can't pass, or for inference, Home Assistant and the lists
+      # gateway nowhere at all.
       labDomains = [
         "host.internal" "dashboard.servicestack.xyz" "beszel.servicestack.xyz" "paperclip.servicestack.xyz"
-        "inference.servicestack.xyz" "automation.servicestack.xyz" "homeassistant.lab118.xyz"
+        "inference.servicestack.xyz" "automation.servicestack.xyz" "homeassistant.lab118.xyz" "lists.lab118.xyz"
       ];
     };
 

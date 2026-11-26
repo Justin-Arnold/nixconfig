@@ -274,6 +274,113 @@ check("  ...and the engineer is the author", git("log", "-1", "--format=%ae").st
 proc.terminate()
 proc.wait()
 
+# Lists -----------------------------------------------------------------------
+W = notes.words
+for a, b in [("Eggs", "eggs"), ("egg", "eggs"), ("paper towel", "Paper towels"), ("the milk", "milk"),
+             ("2 milk", "milk"), ("some Milk!", "milk"), ("bananna", "banana"), ("berries", "berry"),
+             ("cookies", "cookie"), ("glasses", "glass"), ("Sam's", "sam"), ("crème fraîche", "creme fraiche")]:
+    check(f"{a!r} and {b!r} are the same item", notes.same(W(a), W(b)))
+for a, b in [("oat milk", "milk"), ("AA batteries", "AAA batteries"), ("butter", "batter"), ("cat food", "dog food"),
+             ("2% milk", "milk"), ("lemons", "melons")]:
+    check(f"{a!r} and {b!r} aren't", not notes.same(W(a), W(b)))
+check("oat milk overlaps milk", notes.overlaps(W("oat milk"), W("milk")))
+
+LISTS = VAULT / "02. Areas" / "Lists"
+SHOP = LISTS / "Shopping.md"
+XMAS = LISTS / "Christmas Ideas.md"
+proc = start(f"{uid}=researcher", LIST_SWEEP_MINUTES="0.04")
+made = ok(call("create_list", name="shopping", aliases=["groceries"]))
+check("create_list makes the note and links it from the area note", made and SHOP.exists()
+      and "aliases: [Groceries]" in SHOP.read_text() and "- [[Shopping]]" in (LISTS / "Lists.md").read_text())
+check("  ...in one commit, with its trailers", sorted(f for f in git("show", "--name-only", "--format=", "HEAD").split("\n") if f)
+      == ["02. Areas/Lists/Lists.md", "02. Areas/Lists/Shopping.md"]
+      and "List: Shopping\nVia: researcher\nTool: create_list\nAgent: researcher" in git("log", "-1", "--format=%b"))
+check("a list with a name that's taken is refused", "already" in call("create_list", name="Shopping list").get("error", ""))
+check("a lowercase name is capitalized", ok(call("create_list", name="christmas ideas list"))["list"] == "Christmas Ideas"
+      and XMAS.exists())
+check("an agent can't say who it's for", "via" in call("lists", via="ha").get("error", ""))
+check("an unknown list is refused, naming the lists there are",
+      call("add_to_list", list="hardware", item="nails").get("error") ==
+      "There's no hardware list. Your lists are Christmas Ideas and Shopping.")
+
+added = ok(call("add_to_list", list="groceries", item="some milk"))
+check("an add finds the list by an alias, and drops the filler", added and added["status"] == "added"
+      and added["message"] == "Added Milk to the Shopping list." and "- [ ] Milk" in SHOP.read_text())
+check("  ...and its commit says what was added",
+      "List: Shopping\nAdded: Milk\nVia: researcher\nTool: add_to_list" in git("log", "-1", "--format=%b"))
+again = ok(call("add_to_list", list="the shopping list", item="MILK"))
+check("adding it again changes nothing and says so", again["status"] == "already"
+      and again["message"] == "Milk is already on the Shopping list." and SHOP.read_text().count("Milk") == 1)
+oat = ok(call("add_to_list", list="shopping", item="oat milk"))
+check("a near miss is added, and mentioned", oat["status"] == "added" and oat["similar"] == ["Milk"]
+      and oat["message"].endswith("It also has Milk."))
+ok(call("add_to_list", list="shopping", item="eggs"))
+check("egg is eggs", ok(call("add_to_list", list="shopping", item="an egg"))["status"] == "already")
+dog = ok(call("add_to_list", list="shopping", item="food for the dog"))
+check("on a flat list, 'for' stays part of the item", dog["item"] == "Food for the dog" and dog["section"] is None
+      and "## " not in SHOP.read_text())
+check("  ...and items stay together, in order", "- [ ] Milk\n- [ ] Oat milk\n- [ ] Eggs\n- [ ] Food for the dog\n"
+      in SHOP.read_text())
+check("updated: is today", f"updated: {notes.datetime.date.today().isoformat()}" in SHOP.read_text())
+
+sam = ok(call("add_to_list", list="christmas ideas", item="a necklace for sam"))
+check("on an empty list, 'for Sam' is a section", sam["item"] == "Necklace" and sam["section"] == "Sam"
+      and "# Christmas Ideas\n\n## Sam\n\n- [ ] Necklace\n" in XMAS.read_text()
+      and sam["message"] == "Added Necklace to the Christmas Ideas list, under Sam.")
+check("the same item in that section is already there",
+      ok(call("add_to_list", list="christmas", item="Necklace", section="sam"))["status"] == "already")
+ok(call("add_to_list", list="christmas", item="airtags for mom"))
+ok(call("add_to_list", list="christmas", item="earrings for Sam"))
+check("an item goes at the end of its section", "## Sam\n\n- [ ] Necklace\n- [ ] Earrings\n\n## Mom\n\n- [ ] Airtags\n"
+      in XMAS.read_text())
+read = ok(call("read_list", list="christmas"))
+check("read_list says the items by section", read["message"] ==
+      "The Christmas Ideas list has Necklace and Earrings under Sam; Airtags under Mom.")
+check("read_list answers whether an item is on it",
+      ok(call("read_list", list="shopping", item="milk"))["message"] == "Yes, Milk is on the Shopping list."
+      and ok(call("read_list", list="shopping", item="bread"))["message"] == "No, bread isn't on the Shopping list.")
+listed = ok(call("lists"))
+check("lists names them and counts the open items", listed["message"] == "You have 2 lists: Christmas Ideas and Shopping."
+      and [(x["name"], x["items"], x["sections"]) for x in listed["lists"]]
+      == [("Christmas Ideas", 3, ["Sam", "Mom"]), ("Shopping", 4, [])])
+
+ticked = ok(call("tick_off_list", list="shopping", item="milk"))
+check("ticking an item off removes its line, and only that one", ticked["status"] == "removed"
+      and "- [ ] Milk\n" not in SHOP.read_text() and "- [ ] Oat milk\n" in SHOP.read_text()
+      and "Removed: Milk" in git("log", "-1", "--format=%b"))
+check("ticking off what isn't there says so", ok(call("tick_off_list", list="shopping", item="bread"))["message"]
+      == "Bread isn't on the Shopping list.")
+for op, args in [("append_to_note", {"path": "02. Areas/Lists/Shopping.md", "text": "- [ ] x", "message": "x"}),
+                 ("create_note", {"path": "02. Areas/Lists/Tools.md", "content": "x", "message": "x"}),
+                 ("replace_in_note", {"path": "02. Areas/Lists/Shopping.md", "old": "Eggs", "new": "x", "message": "x"})]:
+    check(f"{op} is refused in the lists folder", "list operations" in call(op, **args).get("error", ""))
+
+SHOP.write_text(SHOP.read_text().replace("- [ ] Oat milk", "- [x] Oat milk"))
+back = ok(call("add_to_list", list="shopping", item="oat milk"))
+check("adding what was ticked in Obsidian puts it back", back["status"] == "back" and "- [ ] Oat milk" in SHOP.read_text())
+count = int(git("rev-list", "--count", "HEAD"))
+SHOP.write_text(SHOP.read_text().replace("- [ ] Eggs", "- [x] Eggs"))
+check("a tick from Obsidian is committed as Sync", wait_for_commit(count + 1) and "[x] Eggs" in SHOP.read_text())
+for _ in range(200):
+    if "Eggs" not in SHOP.read_text():
+        break
+    time.sleep(0.05)
+check("  ...and swept out once the note has been quiet", "Eggs" not in SHOP.read_text()
+      and git("log", "-1", "--format=%an|%b").startswith("Lists sweep|List: Shopping\nRemoved: Eggs\nVia: obsidian"))
+proc.terminate()
+proc.wait()
+
+proc = start("1=coordinator", NOTES_LIST_CALLERS=f"{uid}=lists-gateway")
+check("a list-only caller can't use the other operations", "only use the list operations" in
+      call("list_notes").get("error", ""))
+check("  ...says which client it's for", "via" in call("add_to_list", list="shopping", item="bread").get("error", ""))
+bread = ok(call("add_to_list", list="shopping", item="bread", via="ha"))
+check("  ...and its adds are its own, for that client", bread and bread["status"] == "added"
+      and git("log", "-1", "--format=%an|%ae").strip() == "Lists gateway|lists-gateway@lists.invalid"
+      and "Via: ha\nTool: add_to_list" in git("log", "-1", "--format=%b") and "Agent:" not in git("log", "-1", "--format=%b"))
+proc.terminate()
+proc.wait()
+
 # The scanner -------------------------------------------------------------------
 posts, run_status = [], ["issue_created"]
 
