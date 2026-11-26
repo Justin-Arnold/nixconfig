@@ -125,6 +125,26 @@ check("find_recipe is passed on", requests[-1] == {"op": "find_recipe", "args": 
 status, body = request("POST", "/v1/create_list", {"name": "Christmas ideas", "aliases": ["xmas"]})
 check("create_list passes its aliases on", requests[-1]["args"] == {"name": "Christmas ideas", "aliases": ["xmas"],
                                                                      "via": "ha"})
+request("POST", "/v1/create_list", {"name": "Christmas shopping", "sections": ["Mom", "Theo"],
+                                    "items": ["pick out a gift for Mom"], "separate": True})
+check("  ...and its sections, items and separate", requests[-1]["args"] == {
+    "name": "Christmas shopping", "sections": ["Mom", "Theo"], "items": ["pick out a gift for Mom"], "separate": True,
+    "via": "ha"})
+request("POST", "/v1/tick_off_list", {"list": "shopping", "items": ["whiskey"], "dropped": "true",
+                                      "with_items": False})
+check("a flag given as text is true or false, and a false one is left out", requests[-1]["args"] == {
+    "list": "shopping", "items": ["whiskey"], "dropped": True, "via": "ha"})
+count = len(requests)
+status, body = request("POST", "/v1/archive_list", {"list": "christmas", "with_items": "maybe"})
+check("  ...and anything else is refused", body["ok"] is False and "true or false" in body["say"]
+      and len(requests) == count)
+for op, args in [("rename_on_list", {"list": "christmas", "old": "mob", "new": "mom"}),
+                 ("move_on_list", {"list": "christmas", "item": "scarf", "to_section": "Theo", "to_list": "ideas"}),
+                 ("archive_list", {"list": "christmas", "with_items": True})]:
+    request("POST", f"/v1/{op}", args)
+    check(f"{op} is passed on", requests[-1] == {"op": op, "args": {**args, "via": "ha"}})
+status, body = request("POST", "/v1/rename_on_list", {"list": "christmas", "item": "x"})
+check("an argument an operation doesn't take is refused", body["ok"] is False and "doesn't take item" in body["say"])
 
 proc.terminate()
 log = proc.communicate(timeout=10)[1]

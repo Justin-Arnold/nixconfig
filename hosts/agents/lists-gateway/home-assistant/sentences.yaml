@@ -1,0 +1,181 @@
+# The fixed sentences for adding to Shopping, matched before the local model:
+# copy to /homeassistant/custom_sentences/en/lists.yaml. ListsAddShopping in
+# lists.yaml answers them. They match only the items below, so anything else
+# ("add dragon fruit", "add things for tacos") falls through to the model.
+# Add an item here when the model keeps getting it; item2 and item3 are the
+# same list under other names.
+language: en
+intents:
+  ListsAddShopping:
+    data:
+      - sentences:
+          - "(add|put|get) {item} [(to|on) [the|my] (shopping|grocery|groceries) [list]]"
+          - "(add|put|get) {item} and {item:item2} [(to|on) [the|my] (shopping|grocery|groceries) [list]]"
+          - "(add|put|get) {item} {item:item2} and {item:item3} [(to|on) [the|my] (shopping|grocery|groceries) [list]]"
+          - "(we're|we are) (out of|low on|running low on) {item}"
+          - "we need {item}"
+lists:
+  item:
+    values:
+      - milk
+      - eggs
+      - butter
+      - cheese
+      - shredded cheese
+      - cream cheese
+      - sour cream
+      - yogurt
+      - greek yogurt
+      - heavy cream
+      - half and half
+      - coffee creamer
+      - cottage cheese
+      - parmesan
+      - mozzarella
+      - cheddar
+      - bread
+      - bagels
+      - tortillas
+      - english muffins
+      - hamburger buns
+      - hot dog buns
+      - croissants
+      - bananas
+      - apples
+      - oranges
+      - lemons
+      - limes
+      - grapes
+      - strawberries
+      - blueberries
+      - raspberries
+      - avocados
+      - tomatoes
+      - potatoes
+      - sweet potatoes
+      - onions
+      - red onions
+      - garlic
+      - carrots
+      - celery
+      - broccoli
+      - spinach
+      - lettuce
+      - salad
+      - cucumbers
+      - bell peppers
+      - jalapenos
+      - mushrooms
+      - zucchini
+      - corn
+      - green beans
+      - cilantro
+      - parsley
+      - ginger
+      - chicken
+      - chicken breasts
+      - chicken thighs
+      - ground beef
+      - ground turkey
+      - bacon
+      - sausage
+      - ham
+      - steak
+      - pork chops
+      - salmon
+      - shrimp
+      - deli meat
+      - sliced turkey
+      - hot dogs
+      - rice
+      - pasta
+      - spaghetti
+      - noodles
+      - flour
+      - sugar
+      - brown sugar
+      - salt
+      - pepper
+      - olive oil
+      - vegetable oil
+      - cereal
+      - oats
+      - oatmeal
+      - peanut butter
+      - jelly
+      - jam
+      - honey
+      - maple syrup
+      - ketchup
+      - mustard
+      - mayo
+      - ranch
+      - salsa
+      - hot sauce
+      - soy sauce
+      - vinegar
+      - beans
+      - black beans
+      - canned tomatoes
+      - tomato sauce
+      - pasta sauce
+      - chicken broth
+      - soup
+      - crackers
+      - chips
+      - tortilla chips
+      - pretzels
+      - popcorn
+      - nuts
+      - almonds
+      - granola bars
+      - protein bars
+      - protein powder
+      - coffee
+      - tea
+      - sparkling water
+      - soda
+      - juice
+      - orange juice
+      - beer
+      - wine
+      - baking soda
+      - baking powder
+      - vanilla
+      - cinnamon
+      - chocolate chips
+      - mac and cheese
+      - frozen pizza
+      - ice cream
+      - frozen vegetables
+      - frozen fruit
+      - frozen waffles
+      - ice
+      - paper towels
+      - toilet paper
+      - tissues
+      - trash bags
+      - dish soap
+      - dishwasher pods
+      - laundry detergent
+      - dryer sheets
+      - sponges
+      - aluminum foil
+      - plastic wrap
+      - zip bags
+      - napkins
+      - batteries
+      - light bulbs
+      - hand soap
+      - shampoo
+      - conditioner
+      - body wash
+      - toothpaste
+      - deodorant
+      - razors
+      - cleaning spray
+      - bleach
+      - dog food
+      - dog treats
+      - cat food
+      - cat litter

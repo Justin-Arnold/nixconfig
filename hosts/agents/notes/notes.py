@@ -41,8 +41,8 @@ in.
 Environment: VAULT, STATE_DIR (status.json), NOTES_AGENTS (uid=name,...),
 NOTES_LIST_CALLERS (uid=name,...), NOTES_PATTERNS (the Jev server),
 WATCH_SECONDS (10), WRITES_PER_HOUR (120), MAX_NOTE_BYTES (262144),
-NOTES_LISTS_DIR (02. Areas/Lists), LIST_SWEEP_MINUTES (10), and
-NOTES_LISTEN, a socket path to bind, only when systemd doesn't pass a socket
+NOTES_LISTS_DIR (02. Areas/Lists), NOTES_LIST_ARCHIVE (07. Archive/Lists),
+LIST_SWEEP_MINUTES (10), and NOTES_LISTEN, a socket path to bind, only when systemd doesn't pass a socket
 (LISTEN_FDS).
 """
 import collections
@@ -834,6 +834,16 @@ def link_target(p, notes):
     return posixpath.basename(p)[:-3] if same == [p] else p[:-3]
 
 
+def linkers_of(p):
+    """The notes that link to p; Refused when there are more than a move updates."""
+    linkers = [q for q in INDEX.notes if q != p and any(
+        link["target"] and INDEX.resolve(link["target"], q, link["kind"]) == p for link in INDEX.meta(q)["links"])]
+    if len(linkers) > MAX_LINK_UPDATES:
+        raise Refused(f"{len(linkers)} notes link to {p}, more than the {MAX_LINK_UPDATES} a move updates; "
+                      "move it with update_links false, or ask Justin")
+    return linkers
+
+
 def move_note(agent, path="", new_path="", message="", update_links=True):
     p = INDEX.find(path)
     target = clean_path(new_path)
@@ -842,16 +852,15 @@ def move_note(agent, path="", new_path="", message="", update_links=True):
         raise Refused("update_links is true or false")
     check_new_path(target, INDEX.notes)
     refuse_secrets(target, "new_path")
-    linkers = []
-    if update_links:
-        for q in INDEX.notes:
-            if q != p and any(link["target"] and INDEX.resolve(link["target"], q, link["kind"]) == p
-                              for link in INDEX.meta(q)["links"]):
-                linkers.append(q)
-        if len(linkers) > MAX_LINK_UPDATES:
-            raise Refused(f"{len(linkers)} notes link to {p}, more than the {MAX_LINK_UPDATES} a move updates; "
-                          "move it with update_links false, or ask Justin")
+    linkers = linkers_of(p) if update_links else []
     count_write(agent)
+    updated = relink_move(p, target, linkers)
+    commit_id = save(agent, "move_note", [p, target] + updated, message)
+    return {**written(target, commit_id), "moved_from": p, "links_updated": updated}
+
+
+def relink_move(p, target, linkers):
+    """Moves note p to target and points the links in linkers at its new place: the notes it changed."""
     (VAULT / target).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.rename(VAULT / p, VAULT / target)
     after = {**{q: b for q, b in INDEX.notes.items() if q != p}, target: INDEX.notes[p]}
@@ -879,8 +888,7 @@ def move_note(agent, path="", new_path="", message="", update_links=True):
         if new != text:
             write_text(q_now, new)
             updated.append(q_now)
-    commit_id = save(agent, "move_note", [p, target] + updated, message)
-    return {**written(target, commit_id), "moved_from": p, "links_updated": updated}
+    return updated
 
 
 # Lists -------------------------------------------------------------------------
@@ -894,16 +902,26 @@ def move_note(agent, path="", new_path="", message="", update_links=True):
 # already before adding it, and say what they did in one sentence (message),
 # which Home Assistant speaks.
 #
+# They're forgiving, because a voice assistant's model calls them with
+# whatever Justin said: starting a list that exists adds to it, and the list
+# can be left out when the item says where it goes. When one can't tell what
+# was meant (which list, which of two scarves, whether to drop a section that
+# still has items), it's refused with a question for the model to ask him.
+#
 # Ticking an item off removes its line. A tick made in Obsidian arrives as
 # `- [x]` and the watch sweeps it out once the note has been quiet for
 # LIST_SWEEP_MINUTES, so lines don't vanish while Justin is still shopping.
-# Each change is one commit with List:, Added: or Removed:, and Via:
-# trailers: the history a later look at buying habits reads.
+# Each change is one commit with List: and Via: trailers, and Added:,
+# Removed: (bought or done), Dropped: (not needed after all), Renamed: or
+# Moved:: the history a later look at buying habits reads. A finished list
+# moves to LIST_ARCHIVE, since nothing in the vault is deleted.
 
 LISTS_DIR = os.environ.get("NOTES_LISTS_DIR", "02. Areas/Lists").strip().strip("/")
 LISTS_HUB = f"{LISTS_DIR}/Lists.md"
+LIST_ARCHIVE = os.environ.get("NOTES_LIST_ARCHIVE", "07. Archive/Lists").strip().strip("/")
 LIST_SWEEP_MINUTES = float(os.environ.get("LIST_SWEEP_MINUTES", "10"))
-LIST_OPS = ("lists", "read_list", "add_to_list", "tick_off_list", "create_list", "find_recipe")
+LIST_OPS = ("lists", "read_list", "add_to_list", "tick_off_list", "create_list", "rename_on_list", "move_on_list",
+            "archive_list", "find_recipe")
 LIST_ONLY = set()  # callers that may use the list operations and nothing else (NOTES_LIST_CALLERS)
 SWEEP_AUTHOR = ("Lists sweep", "sweep@lists.invalid")
 MAX_ITEM = 200
@@ -916,6 +934,10 @@ FILLER = {"a", "an", "the", "some", "any", "my", "our", "more", "another", "extr
 # The ones that are also left out of what's written ("a necklace" is written "Necklace").
 SPOKEN_FILLER = {"a", "an", "the", "some", "my", "our"}
 SMALL_WORDS = {"a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
+# Words two list names can share without being about the same thing (Shopping and Hardware Shopping).
+GENERIC_LIST_WORDS = {"list", "shopping", "shop", "idea", "thing", "stuff", "todo", "to", "do", "gift", "present",
+                      "grocery", "groceries", "for", "and", "the", "my", "our", "new"}
+LINK_LINE = re.compile(r"^[-*+][ \t]+(\[\[[^\[\]\n]+\]\])[ \t]*$")
 # What a list's source: says when it was started through the gateway.
 SOURCES = {"ha": "Justin, by voice"}
 
@@ -971,6 +993,11 @@ def spoken_join(things):
     if len(things) <= 1:
         return "".join(things)
     return ", ".join(things[:-1]) + " and " + things[-1]
+
+
+def spoken_or(things):
+    things = [*things]
+    return things[0] if len(things) == 1 else ", ".join(things[:-1]) + " or " + things[-1]
 
 
 def list_phrase(title):
@@ -1060,6 +1087,35 @@ def optional_message(message):
     return message_arg(message) if isinstance(message, str) and message.strip() else ""
 
 
+def flag_arg(value, name):
+    if not isinstance(value, bool):
+        raise Refused(f"{name} is true or false")
+    return value
+
+
+def names_arg(value, name):
+    """A list of names or items, one per entry; the empty ones left out."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise Refused(f"{name} is a list, one per entry")
+    value = [x for x in value if x.strip()]
+    if len(value) > MAX_ITEMS:
+        raise Refused(f"that's more than {MAX_ITEMS} {name} at once")
+    return value
+
+
+def is_flat(meta):
+    """Whether a list's frontmatter says sections: false, so "food for the dog" stays one item."""
+    return str(meta["fields"].get("sections", "")).strip().lower() in ("false", "no", "off")
+
+
+def shares_name(a, b):
+    """Whether two list names share a word that says what they're for (Christmas Ideas and Christmas Shopping)."""
+    generic = {stem(w) for w in GENERIC_LIST_WORDS}
+    return bool(({s for s, _ in name_words(a)} & {s for s, _ in name_words(b)}) - generic)
+
+
 def all_lists():
     """path -> meta for every list note."""
     return {p: INDEX.meta(p) for p in sorted(INDEX.notes)
@@ -1078,7 +1134,7 @@ def find_list(name):
         return found[0]
     titles = [lists[p]["title"] for p in (found or lists)]
     if found:
-        raise Refused(f"Which list: {spoken_join(titles)}?")
+        raise Refused(f"Which list: {spoken_or(titles)}?")
     raise Refused(f"There's no {raw} list. " + (f"Your lists are {spoken_join(titles)}." if len(titles) > 1 else
                                                 f"Your list is {titles[0]}." if titles else "There are no lists yet."))
 
@@ -1125,22 +1181,58 @@ def remove_item(lines, i):
 
 
 def insert_item(lines, section, line):
+    """Puts an item (its line, or its line and the indented ones under it) at the end of section."""
+    block = [line] if isinstance(line, str) else [*line]
     if section["items"]:
         at = item_end(lines, section["items"][-1]["line"])
-        new = [line] + ([""] if at < len(lines) and HEADING.match(lines[at]) else [])
+        new = block + ([""] if at < len(lines) and HEADING.match(lines[at]) else [])
     else:
         at = section["end"]
         while at > section["start"] and not lines[at - 1].strip():
             at -= 1
-        new = ([""] if at > 0 and lines[at - 1].strip() else []) + [line] + \
+        new = ([""] if at > 0 and lines[at - 1].strip() else []) + block + \
             ([""] if at < len(lines) and lines[at].strip() else [])
     lines[at:at] = new
 
 
-def add_section(lines, name, line):
+def add_section(lines, name, line=None):
+    """Adds a ## name section at the end of the note, with an item in it, or empty."""
     while lines and not lines[-1].strip():
         lines.pop()
-    lines += ["", f"## {name}", "", line]
+    lines += ["", f"## {name}"]
+    if line:
+        lines += ["", *([line] if isinstance(line, str) else line)]
+
+
+def cut(lines, start, end):
+    """Removes lines[start:end] (a section), and the blank line that would be left doubled."""
+    del lines[start:end]
+    while 0 < start < len(lines) and not lines[start].strip() and not lines[start - 1].strip():
+        del lines[start]
+
+
+def letter_apart(a, b):
+    """Whether two names differ by one letter (Mom and Mob), the way a name is misheard."""
+    a, b = a.casefold(), b.casefold()
+    if a == b or min(len(a), len(b)) < 3 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long = sorted((a, b), key=len)
+    return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
+def near_sections(sections, name):
+    return [s["name"] for s in sections if s["name"] and s["name"] != name and letter_apart(s["name"], name)]
+
+
+def near_note(near):
+    """What to say about sections a letter away from new ones: probably one name misheard, so merge, don't drop."""
+    if not near:
+        return ""
+    if len(near) == 1:
+        return f" There's also a {near[0]} section. If one of them was misheard, merging them keeps both their items."
+    return f" There are also {spoken_join(near)} sections. If any were misheard, merging them keeps their items."
 
 
 def touch_updated(lines):
@@ -1156,11 +1248,15 @@ def touch_updated(lines):
             return
 
 
-def save_list(agent, p, lines, subject, trailers):
+def write_list(p, lines):
     touch_updated(lines)
-    if lines[-1:] != [""]:
-        lines.append("")
-    write_text(p, "\n".join(lines))
+    while len(lines) > 1 and not lines[-1].strip():
+        lines.pop()
+    write_text(p, "\n".join(lines) + "\n")
+
+
+def save_list(agent, p, lines, subject, trailers):
+    write_list(p, lines)
     commit_id = commit([p], list_author(agent), subject, trailers)
     INDEX.refresh()
     return commit_id
@@ -1176,11 +1272,114 @@ def list_trailers(title, via, tool, agent, **changes):
     return "\n".join(out)
 
 
+def matches_of(sections, want, section=None):
+    """The (section, item) pairs that are the same item as want: the open ones if any are, else the ticked ones."""
+    pool = [(s, i) for s in sections if section is None or s is section for i in s["items"]
+            if same(want, words(i["text"]))]
+    return [m for m in pool if not m[1]["done"]] or pool
+
+
 def find_item(sections, want, section=None):
     """(section, item) for the item that's the same as want, or None; open items before ticked ones."""
-    pool = [(s, i) for s in sections if section is None or s is section for i in s["items"]]
-    matches = [(s, i) for s, i in pool if same(want, words(i["text"]))]
-    return sorted(matches, key=lambda m: m[1]["done"])[0] if matches else None
+    found = matches_of(sections, want, section)
+    return found[0] if found else None
+
+
+def in_several(found):
+    """Whether (section, item) pairs are under more than one section."""
+    return len({id(s) for s, _ in found}) > 1
+
+
+def which_one(found):
+    """The question to ask when an item is under several sections."""
+    places, seen = [], set()
+    for s, _ in found:
+        if id(s) not in seen:
+            seen.add(id(s))
+            places.append(f"under {s['name']}" if s["name"] else "with no section")
+    return f"Which {redact(found[0][1]['text'])[0]}: the one {spoken_or(places)}?"
+
+
+def lists_where(test):
+    """The lists whose sections pass test."""
+    return [p for p in all_lists() if test(list_parts(read_text(p))[1])]
+
+
+def section_named(name):
+    want = words(name)
+    return lambda sections: any(s["name"] and same(want, words(s["name"])) for s in sections)
+
+
+def which_list(what):
+    titles = [m["title"] for m in all_lists().values()]
+    if not titles:
+        raise Refused("There are no lists yet.")
+    raise Refused(f"Which list should {what} go on: {spoken_or(titles)}?")
+
+
+def person_of(raw, section):
+    """The section an item asks for: section, or the person in "necklace for Sam"."""
+    if section:
+        return section
+    parts = re.split(r"\s+for\s+", " ".join(str(raw).split()), flags=re.I)
+    return parts[-1] if len(parts) > 1 and parts[-1].strip() else ""
+
+
+def list_for_adding(wanted, section):
+    """The list an add that names none is for: the one list with the section every item asks for, or the only
+    list there is. Refused with a question otherwise."""
+    lists = all_lists()
+    if len(lists) == 1:
+        return next(iter(lists))
+    people = [person_of(raw, section) for raw in wanted]
+    if all(people):
+        found = {frozenset(lists_where(section_named(person))) for person in people}
+        if len(found) == 1:
+            only = next(iter(found))
+            if len(only) == 1:
+                return next(iter(only))
+    which_list("that" if len(wanted) == 1 else "those")
+
+
+def locate(sections, spoken, target=None):
+    """The (section, item) pairs spoken names: the same item, else the one open item it's part of ("heavy cream"
+    for Heavy whipping cream). "a scarf for Ruby" is the scarf under Ruby."""
+    want = words(spoken)
+    found = matches_of(sections, want, target)
+    if not found:
+        near = [(s, i) for s in sections if target is None or s is target for i in s["items"]
+                if not i["done"] and overlaps(want, words(i["text"]))]
+        found = near if len(near) == 1 else []
+    if not found and target is None:
+        parts = re.split(r"\s+for\s+", spoken, flags=re.I)
+        under = find_section(sections, parts[-1]) if len(parts) > 1 and parts[-1].strip() else None
+        if under:
+            return locate(sections, " for ".join(parts[:-1]), under)
+    return found
+
+
+def list_with(spoken, section=""):
+    """The list an item (or several) is on, for a tick or a move that names no list. Refused with a question when
+    it's on several, and when it's on none."""
+    tries = [*spoken]
+    if len(spoken) == 1:
+        tries += [x for x in re.split(r"\s*(?:,|&|\band\b|\bplus\b)\s*", spoken[0], flags=re.I) if x.strip()]
+    def holds(sections):
+        target = find_section(sections, section) if section else None
+        if section and not target:
+            return False
+        return any(locate(sections, x, target) for x in tries)
+
+    found = lists_where(holds)
+    if not found and len(spoken) == 1 and not section:
+        # "take Theo off": the list with their section.
+        found = lists_where(section_named(spoken[0]))
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise Refused(f"Which list: {spoken_or(INDEX.meta(p)['title'] for p in found)}?")
+    one = len(spoken) == 1
+    raise Refused(f"{sentence(spoken_join(spoken))} {'isn' if one else 'aren'}'t on any of your lists.")
 
 
 def find_section(sections, name):
@@ -1199,11 +1398,35 @@ def lists(agent, via=""):
     names = spoken_join(x["name"] for x in out)
     message = (f"You have {len(out)} lists: {names}." if len(out) > 1 else
                f"You have one list: {names}." if out else "There are no lists yet.")
+    for x in out:
+        if x["sections"]:
+            shown = x["sections"][:8] + ([f"{len(x['sections']) - 8} more"] if len(x["sections"]) > 8 else [])
+            message += f" {x['name']} has sections for {spoken_join(shown)}."
     return {"lists": out, "message": message}
+
+
+def find_everywhere(item):
+    """Whether an item is on any list, for a question that names none."""
+    spoken = " ".join(text_arg(item, "item", 1000).split())
+    want = words(spoken)
+    places, found = [], None
+    for p, m in all_lists().items():
+        _, sections = list_parts(read_text(p))
+        open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
+        for s, i in matches_of(open_sections, want):
+            found = found or redact(i["text"])[0]
+            places.append({"list": m["title"], "section": s["name"]})
+    if not places:
+        return {"list": None, "found": None, "places": [], "message": f"No, {spoken} isn't on any of your lists."}
+    where = [list_phrase(x["list"]) + (f" under {x['section']}" if x["section"] else "") for x in places]
+    return {"list": places[0]["list"], "found": found, "places": places,
+            "message": f"Yes, {found} is on {spoken_join(where)}."}
 
 
 def read_list(agent, list="", item="", via=""):
     list_via(agent, via)
+    if not str(list).strip():
+        return find_everywhere(item) if str(item).strip() else lists(agent, via)
     p = find_list(list)
     title = INDEX.meta(p)["title"]
     _, sections = list_parts(read_text(p))
@@ -1262,12 +1485,13 @@ def where_of(section):
     return f" under {section}" if section else ""
 
 
-def add_one(lines, meta, raw, section):
-    """Adds one item to the list's lines, unless it's there already: (status, item, section, similar)."""
+def add_one(lines, flat, raw, section):
+    """Adds one item to the list's lines, unless it's there already. What happened: its status (added, already or
+    back), the item and its section as written, items like it (similar), and sections a letter away from a new
+    one (near)."""
     text = clean_item(raw)
     name = clean_section(section) if section else ""
     _, sections = list_parts("\n".join(lines))
-    flat = str(meta["fields"].get("sections", "")).strip().lower() in ("false", "no", "off")
     has_sections = any(s["name"] for s in sections)
     has_items = any(s["items"] for s in sections)
     if flat and name:
@@ -1278,47 +1502,54 @@ def add_one(lines, meta, raw, section):
         if len(parts) > 1 and parts[-1].strip():
             text, name = clean_item(" for ".join(parts[:-1])), clean_section(parts[-1])
     target = find_section(sections, name) if name else None
-    want = words(text)
-    hit = find_item(sections, want, target) if (target or not name) else None
+    done = {"item": text, "section": (target["name"] if target else name) or None, "similar": [], "near": []}
+    hit = find_item(sections, words(text), target) if (target or not name) else None
     if hit:
         s, i = hit
         if not i["done"]:
-            return "already", redact(i["text"])[0], s["name"], []
+            return {**done, "status": "already", "item": redact(i["text"])[0], "section": s["name"]}
         # Ticked in Obsidian and not swept out yet: put it back.
         lines[i["line"]] = re.sub(r"\[[xX]\]", "[ ]", lines[i["line"]], count=1)
-        return "back", i["text"], s["name"], []
+        return {**done, "status": "back", "item": i["text"], "section": s["name"]}
     pool = [i for s in sections if target is None or s is target for i in s["items"] if not i["done"]]
-    similar = [redact(i["text"])[0] for i in pool if overlaps(want, words(i["text"]))]
+    done["similar"] = [redact(i["text"])[0] for i in pool if overlaps(words(text), words(i["text"]))]
     line = f"- [ ] {text}"
     if target:
         insert_item(lines, target, line)
     elif name:
+        done["near"] = near_sections(sections, name)
         add_section(lines, name, line)
     else:
         insert_item(lines, sections[0], line)
-    return "added", text, (target["name"] if target else name) or None, similar
+    return {**done, "status": "added"}
 
 
-def add_message(title, done):
+def add_message(title, done, phrase=None):
     """One reply for everything an add did."""
-    phrase = list_phrase(title)
-    added = [(t, s) for status, t, s, _ in done if status == "added"]
-    already = [(t, s) for status, t, s, _ in done if status == "already"]
-    back = [(t, s) for status, t, s, _ in done if status == "back"]
-    similar = []
-    for _, t, _, near in done:
-        similar += [x for x in near if x not in similar and x not in [a for a, _ in added]]
+    phrase = phrase or list_phrase(title)
+    added = [d for d in done if d["status"] == "added"]
+    already = [d for d in done if d["status"] == "already"]
+    back = [d for d in done if d["status"] == "back"]
+    similar, near = [], []
+    for d in done:
+        similar += [x for x in d["similar"] if x not in similar and x not in [a["item"] for a in added]]
+        near += [x for x in d["near"] if x not in near]
 
     def names(group):
-        return spoken_join(t + where_of(s) for t, s in group)
+        places = {}
+        for d in group:
+            places.setdefault(d["item"], []).append(d["section"])
+        return spoken_join(t + (f" under {spoken_join(s for s in ss if s)}" if any(ss) else "")
+                           for t, ss in places.items())
 
+    tail = (f" It also has {spoken_join(similar[:5])}." if similar else "") + near_note(near)
     if len(done) == 1:
-        status, t, s, _ = done[0]
-        where = f", under {s}" if s else ""
-        out = {"added": f"Added {t} to {phrase}{where}.",
-               "already": f"{sentence(t)} is already on {phrase}{where}.",
-               "back": f"{sentence(t)} was ticked off; it's back on {phrase}{where}."}[status]
-        return out + (f" It also has {spoken_join(similar[:5])}." if similar else "")
+        d = done[0]
+        where = f", under {d['section']}" if d["section"] else ""
+        out = {"added": f"Added {d['item']} to {phrase}{where}.",
+               "already": f"{sentence(d['item'])} is already on {phrase}{where}.",
+               "back": f"{sentence(d['item'])} was ticked off; it's back on {phrase}{where}."}[d["status"]]
+        return out + tail
     out, said = [], False
     if added:
         out.append(f"Added {names(added)} to {phrase}.")
@@ -1331,28 +1562,29 @@ def add_message(title, done):
     if already:
         out.append(f"{sentence(names(already))} {'is' if len(already) == 1 else 'are'} already on "
                    f"{'it' if said else phrase}.")
-    if similar:
-        out.append(f"It also has {spoken_join(similar[:5])}.")
-    return " ".join(out)
+    return " ".join(out) + tail
 
 
 def add_to_list(agent, list="", item="", items=None, section="", message="", via=""):
     via = list_via(agent, via)
-    p = find_list(list)
-    meta = INDEX.meta(p)
-    title = meta["title"]
     wanted = item_args(item, items)
     section = text_arg(section, "section", 1000, empty=True).strip()
     message = optional_message(message)
+    p = find_list(list) if str(list).strip() else list_for_adding(wanted, section)
+    meta = INDEX.meta(p)
+    title = meta["title"]
     lines, _ = list_parts(read_text(p))
-    done = [add_one(lines, meta, raw, section) for raw in wanted]
-    changed = [t for status, t, _, _ in done if status in ("added", "back")]
-    out = {"list": title, "path": p, "items": [{"item": t, "status": st, "section": s} for st, t, s, _ in done],
-           "similar": [x for _, _, _, near in done for x in near][:5], "message": add_message(title, done)}
-    statuses = {st for st, _, _, _ in done}
-    out["status"] = done[0][0] if len(done) == 1 else "added" if "added" in statuses else \
+    done = [add_one(lines, is_flat(meta), raw, section) for raw in wanted]
+    changed = [d["item"] for d in done if d["status"] in ("added", "back")]
+    out = {"list": title, "path": p, "items": [{k: d[k] for k in ("item", "status", "section")} for d in done],
+           "similar": [x for d in done for x in d["similar"]][:5], "message": add_message(title, done)}
+    near = [x for d in done for x in d["near"]]
+    if near:
+        out["near_sections"] = near
+    statuses = {d["status"] for d in done}
+    out["status"] = done[0]["status"] if len(done) == 1 else "added" if "added" in statuses else \
         "back" if "back" in statuses else "already"
-    out["item"], out["section"] = done[0][1], done[0][2]
+    out["item"], out["section"] = done[0]["item"], done[0]["section"]
     if changed:
         count_write(agent)
         subject = message or (f"Add {spoken_join(changed)} to {title}" if len(changed) <= 3 else
@@ -1363,51 +1595,59 @@ def add_to_list(agent, list="", item="", items=None, section="", message="", via
 
 
 def tick_one(lines, spoken, target_name):
-    """Removes the item that matches spoken: (status, item, section)."""
+    """Removes the item that matches spoken: (status, item, section). The status is removed, missing, or which
+    (it's under several sections, and the item is the question to ask)."""
     _, sections = list_parts("\n".join(lines))
     target = find_section(sections, target_name) if target_name else None
-    want = words(spoken)
-    hit = find_item(sections, want, target)
-    if not hit:
-        near = [(s, i) for s in sections if target is None or s is target for i in s["items"]
-                if overlaps(want, words(i["text"]))]
-        if len(near) == 1:
-            hit = near[0]
-    if not hit:
+    found = locate(sections, spoken, target)
+    if not found:
         return "missing", spoken, None
-    s, i = hit
+    if in_several(found):
+        return "which", which_one(found), None
+    s, i = found[0]
     remove_item(lines, i["line"])
     return "removed", i["text"], s["name"]
 
 
-def tick_off_list(agent, list="", item="", items=None, section="", message="", via=""):
+def tick_off_list(agent, list="", item="", items=None, section="", dropped=False, with_items=False, message="",
+                  via=""):
     via = list_via(agent, via)
-    p = find_list(list)
-    title = INDEX.meta(p)["title"]
-    wanted = [" ".join(x.split()) for x in item_args(item, items)]
+    dropped, with_items = flag_arg(dropped, "dropped"), flag_arg(with_items, "with_items")
     message = optional_message(message)
+    section = text_arg(section, "section", 1000, empty=True).strip()
+    if isinstance(item, str) and not item.strip() and not items and section:
+        return drop_section(agent, via, list, section, with_items, message)
+    wanted = [" ".join(x.split()) for x in item_args(item, items)]
+    p = find_list(list) if str(list).strip() else list_with(wanted, section)
+    title = INDEX.meta(p)["title"]
     lines, sections = list_parts(read_text(p))
     name = ""
-    if str(section).strip():
+    if section:
         name = clean_section(section)
         if not find_section(sections, name):
             return {"list": title, "path": p, "status": "missing", "items": [],
-                    "message": f"{sentence(list_phrase(title))} has no {section.strip()} section."}
+                    "message": f"{sentence(list_phrase(title))} has no {section} section."}
     done = [tick_one(lines, spoken, name) for spoken in wanted]
+    if len(wanted) == 1 and done[0][0] == "missing" and not name and find_section(sections, wanted[0]):
+        # "take Theo off the Christmas list": their section.
+        return drop_section(agent, via, title, wanted[0], with_items, message)
     if len(wanted) == 1 and done[0][0] == "missing":
         # "milk and eggs" as one item, when each of them is on the list.
         parts = [x for x in re.split(r"\s*(?:,|&|\band\b|\bplus\b)\s*", wanted[0], flags=re.I) if x.strip()]
         if len(parts) > 1:
             trial = lines[:]
             split = [tick_one(trial, part, name) for part in parts]
-            if all(st == "removed" for st, _, _ in split):
+            if all(st in ("removed", "which") for st, _, _ in split) and any(st == "removed" for st, _, _ in split):
                 lines[:], done = trial, split
+    which = [t for st, t, _ in done if st == "which"]
+    if which:
+        raise Refused(which[0])
     removed = [(t, s) for st, t, s in done if st == "removed"]
     missing = [t for st, t, _ in done if st == "missing"]
     phrase = list_phrase(title)
     out = []
     if removed:
-        out.append(f"Ticked {spoken_join(redact(t)[0] for t, _ in removed)} off {phrase}.")
+        out.append(f"{'Took' if dropped else 'Ticked'} {spoken_join(redact(t)[0] for t, _ in removed)} off {phrase}.")
     if missing:
         verb = "isn't" if len(missing) == 1 else "aren't"
         out.append(f"{sentence(spoken_join(missing))} {verb} on {'it' if removed else phrase}.")
@@ -1417,11 +1657,268 @@ def tick_off_list(agent, list="", item="", items=None, section="", message="", v
         result["item"], result["section"] = redact(removed[0][0])[0], removed[0][1]
         count_write(agent)
         texts = [t for t, _ in removed]
-        subject = message or (f"Tick {spoken_join(texts)} off {title}" if len(texts) <= 3 else
-                              f"Tick {len(texts)} items off {title}")
-        result["commit"] = save_list(agent, p, lines, subject,
-                                     list_trailers(title, via, "tick_off_list", agent, Removed=texts))
+        verb = "Drop" if dropped else "Tick"
+        subject = message or (f"{verb} {spoken_join(texts)} off {title}" if len(texts) <= 3 else
+                              f"{verb} {len(texts)} items off {title}")
+        result["commit"] = save_list(agent, p, lines, subject, list_trailers(
+            title, via, "tick_off_list", agent, **{"Dropped" if dropped else "Removed": texts}))
     return result
+
+
+def drop_section(agent, via, list, section, with_items, message):
+    """Takes a section off a list. One with items still on it goes only with with_items: otherwise the answer is
+    a question."""
+    name = clean_section(section)
+    p = find_list(list) if str(list).strip() else None
+    if p is None:
+        found = lists_where(section_named(name))
+        if len(found) != 1:
+            if found:
+                raise Refused(f"Which list: {spoken_or(INDEX.meta(q)['title'] for q in found)}?")
+            raise Refused(f"None of your lists has a {name} section.")
+        p = found[0]
+    title = INDEX.meta(p)["title"]
+    phrase = list_phrase(title)
+    lines, sections = list_parts(read_text(p))
+    s = find_section(sections, name)
+    if not s:
+        return {"list": title, "path": p, "status": "missing", "items": [],
+                "message": f"{sentence(phrase)} has no {name} section."}
+    still = [redact(i["text"])[0] for i in s["items"] if not i["done"]]
+    if still and not with_items:
+        more = f" and {len(still) - 5} more" if len(still) > 5 else ""
+        raise Refused(f"{s['name']} still has {spoken_join(still[:5])}{more} on {phrase}. "
+                      f"Should I take {'that' if len(still) == 1 else 'those'} off too?")
+    cut(lines, s["line"], s["end"])
+    count_write(agent)
+    commit_id = save_list(agent, p, lines, message or f"Take {s['name']} off {title}", list_trailers(
+        title, via, "tick_off_list", agent, **{"Dropped-section": [s["name"]],
+                                               "Dropped": [i["text"] for i in s["items"] if not i["done"]],
+                                               "Removed": [i["text"] for i in s["items"] if i["done"]]}))
+    return {"list": title, "path": p, "status": "removed", "section": s["name"], "commit": commit_id,
+            "items": [{"item": t, "status": "removed", "section": s["name"]} for t in still],
+            "message": f"Took {s['name']} off {phrase}" + (f", with {spoken_join(still)}" if still else "") + "."}
+
+
+def item_prefix(line):
+    return re.match(r"^[-*+][ \t]+(?:\[[ xX]\][ \t]+)?", line).group(0)
+
+
+def rename_on_list(agent, list="", old="", new="", message="", via=""):
+    """Renames a section (merging it into one that has the new name already), an item, or the list itself."""
+    via = list_via(agent, via)
+    p = find_list(list)
+    meta = INDEX.meta(p)
+    title = meta["title"]
+    phrase = list_phrase(title)
+    old = " ".join(text_arg(old, "old", 300).split())
+    new = " ".join(text_arg(new, "new", 300).split())
+    message = optional_message(message)
+    lines, sections = list_parts(read_text(p))
+    s = find_section(sections, old)
+    if s:
+        return rename_section(agent, via, p, title, lines, sections, s, clean_section(new), message)
+    found = locate(sections, old)
+    if found:
+        if in_several(found):
+            raise Refused(which_one(found))
+        s, i = found[0]
+        was, to = redact(i["text"])[0], clean_item(new)
+        if to == i["text"]:
+            return {"list": title, "path": p, "status": "same", "message": f"It's already called {to}."}
+        twin = next((j for j in s["items"] if j is not i and same(words(to), words(j["text"]))), None)
+        if twin:
+            remove_item(lines, i["line"])
+            said = f"{sentence(redact(twin['text'])[0])} was already on {phrase}, so I took {was} off."
+        else:
+            lines[i["line"]] = item_prefix(lines[i["line"]]) + to
+            said = f"Renamed {was} to {to} on {phrase}."
+        count_write(agent)
+        commit_id = save_list(agent, p, lines, message or f"Rename {i['text']} to {to} on {title}", list_trailers(
+            title, via, "rename_on_list", agent, Renamed=[f"{i['text']} -> {to}"]))
+        return {"list": title, "path": p, "status": "renamed", "item": to, "commit": commit_id, "message": said}
+    if any(same(name_words(old), name_words(n)) for n in [title, *meta["aliases"]]):
+        return rename_list(agent, via, p, title, lines, clean_list_name(new), message)
+    raise Refused(f"{sentence(phrase)} has no {old} on it.")
+
+
+def rename_section(agent, via, p, title, lines, sections, s, to, message):
+    phrase = list_phrase(title)
+    other = next((x for x in sections if x is not s and x["name"] and same(words(to), words(x["name"]))), None)
+    if not other:
+        if to == s["name"]:
+            return {"list": title, "path": p, "status": "same", "message": f"It's already called {to}."}
+        heading = HEADING.match(lines[s["line"]])
+        lines[s["line"]] = f"{heading.group(1)} {to}"
+        said = f"Renamed {s['name']} to {to} on {phrase}."
+    else:
+        # Merge: s's items go under other, unless they're there already.
+        blocks = [(i["text"], lines[i["line"]:item_end(lines, i["line"])]) for i in s["items"]]
+        cut(lines, s["line"], s["end"])
+        moved, twins = [], []
+        for text, block in blocks:
+            _, now = list_parts("\n".join(lines))
+            into = find_section(now, other["name"])
+            if find_item(now, words(text), into):
+                twins.append(redact(text)[0])
+                continue
+            insert_item(lines, into, block)
+            moved.append(redact(text)[0])
+        said = f"Merged {s['name']} into {other['name']} on {phrase}" + \
+            (f", moving {spoken_join(moved)}" if moved else "") + "."
+        if twins:
+            one = len(twins) == 1
+            said += f" {sentence(spoken_join(twins))} {'was' if one else 'were'} already under {other['name']}."
+        to = other["name"]
+    count_write(agent)
+    commit_id = save_list(agent, p, lines, message or f"Rename {s['name']} to {to} on {title}", list_trailers(
+        title, via, "rename_on_list", agent, Renamed=[f"{s['name']} -> {to}"]))
+    return {"list": title, "path": p, "status": "renamed", "section": to, "commit": commit_id, "message": said}
+
+
+def rename_list(agent, via, p, title, lines, to, message):
+    if to == title:
+        return {"list": title, "path": p, "status": "same", "message": f"It's already called {to}."}
+    for q, m in all_lists().items():
+        if q != p and any(same(name_words(to), name_words(n)) for n in [m["title"], *m["aliases"]]):
+            raise Refused(f"There's already {list_phrase(m['title'])}.")
+    target = clean_path(f"{LISTS_DIR}/{to}.md")
+    if target.lower() == p.lower():
+        raise Refused(f"{list_phrase(title)} only differs from {to} in its capitals; rename it in Obsidian")
+    check_new_path(target, {q: b for q, b in INDEX.notes.items() if q != p})
+    for n, line in enumerate(lines):
+        h = HEADING.match(line)
+        if h and len(h.group(1)) == 1 and h.group(2).strip() == title:
+            lines[n] = f"# {to}"
+            break
+    linkers = linkers_of(p)
+    count_write(agent)
+    write_list(p, lines)
+    updated = relink_move(p, target, linkers)
+    commit_id = commit([p, target, *updated], list_author(agent), message or f"Rename the {title} list to {to}",
+                       list_trailers(to, via, "rename_on_list", agent, Renamed=[f"{title} -> {to}"]))
+    INDEX.refresh()
+    return {"list": to, "path": target, "moved_from": p, "status": "renamed", "commit": commit_id,
+            "message": f"Renamed {list_phrase(title)} to {to}."}
+
+
+def move_on_list(agent, list="", item="", to_section="", to_list="", message="", via=""):
+    """Moves an item to another section, another list, or both."""
+    via = list_via(agent, via)
+    spoken = " ".join(text_arg(item, "item", 1000).split())
+    section = text_arg(to_section, "to_section", 1000, empty=True).strip()
+    to_list = text_arg(to_list, "to_list", 300, empty=True).strip()
+    message = optional_message(message)
+    if not section and not to_list:
+        raise Refused(f"Where should {spoken} go: under whom, or on which list?")
+    src = find_list(list) if str(list).strip() else list_with([spoken])
+    dst = find_list(to_list) if to_list else src
+    src_title, dst_meta = INDEX.meta(src)["title"], INDEX.meta(dst)
+    dst_title = dst_meta["title"]
+    flat = is_flat(dst_meta)
+    name = clean_section(section) if section and not flat else ""
+    src_lines, src_sections = list_parts(read_text(src))
+    found = locate(src_sections, spoken)
+    if not found:
+        raise Refused(f"{sentence(spoken)} isn't on {list_phrase(src_title)}.")
+    if in_several(found) and dst == src and name:
+        # "the scarf is for Theo": the one that isn't under Theo already.
+        found = [(s, i) for s, i in found if not (s["name"] and same(words(name), words(s["name"])))] or found
+    if in_several(found):
+        raise Refused(which_one(found))
+    s, i = found[0]
+    text, was = i["text"], s["name"]
+    if dst == src and (not name or (was and same(words(name), words(was)))):
+        return {"list": src_title, "path": src, "status": "same", "item": redact(text)[0],
+                "message": f"{sentence(redact(text)[0])} is already{where_of(was)} on {list_phrase(src_title)}."}
+    if not section and not flat and dst != src:
+        name = was or ""
+    block = src_lines[i["line"]:item_end(src_lines, i["line"])]
+    remove_item(src_lines, i["line"])
+    dst_lines = src_lines if dst == src else list_parts(read_text(dst))[0]
+    _, dst_sections = list_parts("\n".join(dst_lines))
+    target = find_section(dst_sections, name) if name else None
+    near = []
+    shown = redact(text)[0]
+    twin = find_item(dst_sections, words(text), target) if (target or not name) else None
+    if twin:
+        said = f"{sentence(shown)} was already" + where_of(target["name"] if target else None) + \
+            f" on {list_phrase(dst_title)}, so I took the other one off."
+    else:
+        if target:
+            insert_item(dst_lines, target, block)
+        elif name:
+            near = near_sections(dst_sections, name)
+            add_section(dst_lines, name, block)
+        else:
+            insert_item(dst_lines, dst_sections[0], block)
+        to = target["name"] if target else name
+        if dst == src:
+            said = f"Moved {shown} from {was or 'the top'} to {to} on {list_phrase(src_title)}."
+        else:
+            said = f"Moved {shown} from {list_phrase(src_title)} to {list_phrase(dst_title)}" + \
+                (f", under {to}" if to else "") + "."
+        said += near_note(near)
+    where_to = (target["name"] if target else name) or "no section"
+    if dst == src:
+        moved = f"{text} ({was or 'no section'} -> {where_to})"
+        changes = {"Moved": [moved]}
+    else:
+        moved = f"{text} ({src_title}" + (f" / {was}" if was else "") + f" -> {dst_title}" + \
+            (f" / {where_to}" if name else "") + ")"
+        changes = {"Moved": [moved], "To-list": [dst_title]}
+    count_write(agent)
+    write_list(src, src_lines)
+    if dst != src:
+        write_list(dst, dst_lines)
+    subject = message or (f"Move {text} on {src_title}" if dst == src else f"Move {text} from {src_title} to {dst_title}")
+    commit_id = commit(sorted({src, dst}), list_author(agent), subject,
+                       list_trailers(src_title, via, "move_on_list", agent, **changes))
+    INDEX.refresh()
+    return {"list": dst_title, "path": dst, "status": "moved", "item": shown, "section": (target["name"] if target
+            else name) or None, "commit": commit_id, "message": said}
+
+
+def archive_list(agent, list="", with_items=False, message="", via=""):
+    """Moves a list that's done with to LIST_ARCHIVE and takes it off the hub. One with items still on it goes
+    only with with_items: otherwise the answer is a question."""
+    via = list_via(agent, via)
+    with_items = flag_arg(with_items, "with_items")
+    message = optional_message(message)
+    p = find_list(list)
+    title = INDEX.meta(p)["title"]
+    phrase = list_phrase(title)
+    _, sections = list_parts(read_text(p))
+    still = [redact(i["text"])[0] for s in sections for i in s["items"] if not i["done"]]
+    if still and not with_items:
+        more = f" and {len(still) - 5} more" if len(still) > 5 else ""
+        raise Refused(f"{sentence(phrase)} still has {spoken_join(still[:5])}{more} on it. Should I archive it anyway?")
+    target = clean_path(f"{LIST_ARCHIVE}/{title}.md")
+    if target in INDEX.notes or (VAULT / target).exists():
+        target = clean_path(f"{LIST_ARCHIVE}/{title} {datetime.date.today().isoformat()}.md")
+    check_new_path(target, INDEX.notes)
+    linkers = [q for q in linkers_of(p) if q != LISTS_HUB]
+    count_write(agent)
+    changed = []
+    if LISTS_HUB in INDEX.notes:
+        hub = read_text(LISTS_HUB).split("\n")
+
+        def links_here(line):
+            m = LINK_LINE.match(line)
+            w = WIKILINK.fullmatch(m.group(1)) if m else None
+            return bool(w) and INDEX.resolve(w.group(2).strip(), LISTS_HUB) == p
+
+        kept = [line for line in hub if not links_here(line)]
+        if kept != hub:
+            touch_updated(kept)
+            write_text(LISTS_HUB, "\n".join(kept))
+            changed.append(LISTS_HUB)
+    updated = relink_move(p, target, linkers)
+    commit_id = commit([p, target, *changed, *updated], list_author(agent), message or f"Archive the {title} list",
+                       list_trailers(title, via, "archive_list", agent, Archived=[target]))
+    INDEX.refresh()
+    return {"list": title, "path": target, "moved_from": p, "status": "archived", "commit": commit_id,
+            "message": f"Archived {phrase}."}
 
 
 # Recipes: a note tagged recipe is one recipe; in a note called Recipe Book
@@ -1538,7 +2035,10 @@ def find_recipe(agent, query="", via=""):
     return {"query": raw, "recipes": shown, "message": message}
 
 
-def create_list(agent, name="", aliases=None, message="", via=""):
+def create_list(agent, name="", aliases=None, sections=None, items=None, separate=False, message="", via=""):
+    """Starts a list, or adds to the one that has that name already; either way with its sections (empty ones,
+    a person each) and items (which can say their section, "a scarf for Sam"). A name that shares a word with
+    another list's (Christmas Shopping and Christmas Ideas) is answered with a question, unless separate."""
     via = list_via(agent, via)
     title = clean_list_name(name)
     if aliases is None:
@@ -1546,33 +2046,85 @@ def create_list(agent, name="", aliases=None, message="", via=""):
     if not isinstance(aliases, list) or len(aliases) > 5:
         raise Refused("aliases is a list of up to 5 other names")
     others = [clean_list_name(a, "alias") for a in aliases]
+    heads = [clean_section(s) for s in names_arg(sections, "sections")]
+    wanted = names_arg(items, "items")
+    separate = flag_arg(separate, "separate")
     message = optional_message(message)
-    for p, m in all_lists().items():
-        if any(same(name_words(x), name_words(n)) for x in [title, *others] for n in [m["title"], *m["aliases"]]):
-            raise Refused(f"There's already {list_phrase(m['title'])}.")
-    p = clean_path(f"{LISTS_DIR}/{title}.md")
-    check_new_path(p, INDEX.notes)
-    today = datetime.date.today().isoformat()
-    source = message or SOURCES.get(via, via)
-    count_write(agent)
-    write_text(p, f"---\ntags: [list]\naliases: [{', '.join(others)}]\nsource: {source}\nupdated: {today}\n---\n"
-                  f"# {title}\n")
-    link = f"- [[{title}]]"
-    if LISTS_HUB in INDEX.notes:
-        hub = read_text(LISTS_HUB).rstrip("\n").split("\n")
-        if link not in hub:
-            hub += ([] if LIST_ITEM.match(hub[-1]) else [""]) + [link]
-            touch_updated(hub)
-            write_text(LISTS_HUB, "\n".join(hub) + "\n")
+    lists = all_lists()
+    p = next((q for q, m in lists.items() if any(same(name_words(x), name_words(n))
+                                                 for x in [title, *others] for n in [m["title"], *m["aliases"]])), None)
+    if p is None and not separate:
+        close = [m["title"] for m in lists.values() if any(shares_name(title, n) for n in [m["title"], *m["aliases"]])]
+        if len(close) == 1:
+            raise Refused(f"You already have {list_phrase(close[0])}. Should I use it, or start a separate "
+                          f"{title} list?")
+        if close:
+            raise Refused(f"You already have the {spoken_join(close)} lists. Should I use one of those, or start a "
+                          f"separate {title} list?")
+    created = p is None
+    if created:
+        p = clean_path(f"{LISTS_DIR}/{title}.md")
+        check_new_path(p, INDEX.notes)
+        today = datetime.date.today().isoformat()
+        source = message or SOURCES.get(via, via)
+        lines = (f"---\ntags: [list]\naliases: [{', '.join(others)}]\nsource: {source}\nupdated: {today}\n---\n"
+                 f"# {title}\n").split("\n")
+        flat = False
     else:
-        write_text(LISTS_HUB, f"---\ntags: []\nsource: {source}\nupdated: {today}\n---\n# Lists\n\n"
-                              f"Justin's lists, one note each. They change through the list operations (the agents' "
-                              f"list tools, and Home Assistant by voice); the vault's AGENTS.md says how.\n\n{link}\n")
-    commit_id = commit([p, LISTS_HUB], list_author(agent), message or f"Start the {title} list",
-                       list_trailers(title, via, "create_list", agent))
-    INDEX.refresh()
-    return {"list": title, "path": p, "commit": commit_id, "status": "created",
-            "message": f"Started a list called {title}."}
+        meta = INDEX.meta(p)
+        title, flat = meta["title"], is_flat(meta)
+        lines, _ = list_parts(read_text(p))
+    _, before = list_parts("\n".join(lines))
+    had = {s["name"] for s in before if s["name"]}
+    near = []
+    for h in heads:
+        _, now = list_parts("\n".join(lines))
+        if not flat and not find_section(now, h):
+            near += [x for x in near_sections(now, h) if x not in near]
+            add_section(lines, h)
+    done = [add_one(lines, flat, raw, "") for raw in wanted]
+    near += [x for d in done for x in d["near"] if x not in near]
+    _, after = list_parts("\n".join(lines))
+    new_heads = [s["name"] for s in after if s["name"] and s["name"] not in had]
+    added = [d["item"] for d in done if d["status"] in ("added", "back")]
+    phrase = list_phrase(title)
+    if created:
+        said = f"Started a list called {title}" + (f", with sections for {spoken_join(new_heads)}" if new_heads else "")
+        said += "."
+    else:
+        said = f"You already have {phrase}." + (f" I added sections for {spoken_join(new_heads)}." if new_heads else "")
+    if done:
+        said += " " + add_message(title, [{**d, "near": []} for d in done], phrase="it")
+    said += near_note(near)
+    trailers = list_trailers(title, via, "create_list", agent, **{"Added-section": new_heads, "Added": added})
+    out = {"list": title, "path": p, "status": "created" if created else "exists", "added_sections": new_heads,
+           "sections": [s["name"] for s in after if s["name"]], "message": said,
+           "items": [{k: d[k] for k in ("item", "status", "section")} for d in done]}
+    if near:
+        out["near_sections"] = near
+    if created:
+        count_write(agent)
+        write_list(p, lines)
+        link = f"- [[{title}]]"
+        if LISTS_HUB in INDEX.notes:
+            hub = read_text(LISTS_HUB).rstrip("\n").split("\n")
+            if link not in hub:
+                hub += ([] if LIST_ITEM.match(hub[-1]) else [""]) + [link]
+                touch_updated(hub)
+                write_text(LISTS_HUB, "\n".join(hub) + "\n")
+        else:
+            write_text(LISTS_HUB, f"---\ntags: []\nsource: {source}\nupdated: {today}\n---\n# Lists\n\n"
+                                  f"Justin's lists, one note each. They change through the list operations (the "
+                                  f"agents' list tools, and Home Assistant by voice); the vault's AGENTS.md says "
+                                  f"how.\n\n{link}\n")
+        out["commit"] = commit([p, LISTS_HUB], list_author(agent), message or f"Start the {title} list", trailers)
+        INDEX.refresh()
+    elif new_heads or added:
+        count_write(agent)
+        what = ([f"{len(new_heads)} section{'s' if len(new_heads) != 1 else ''}"] if new_heads else []) + \
+            ([f"{len(added)} item{'s' if len(added) != 1 else ''}"] if added else [])
+        out["commit"] = save_list(agent, p, lines, message or f"Add {' and '.join(what)} to {title}", trailers)
+    return out
 
 
 def sweep_lists():
@@ -1603,7 +2155,8 @@ def sweep_lists():
 
 OPS = {f.__name__: f for f in (search_notes, read_note, list_notes, backlinks, note_history,
                                 create_note, append_to_note, replace_in_note, rewrite_note, move_note,
-                                lists, read_list, add_to_list, tick_off_list, create_list, find_recipe)}
+                                lists, read_list, add_to_list, tick_off_list, create_list, rename_on_list,
+                                move_on_list, archive_list, find_recipe)}
 LOCK = threading.Lock()
 
 

@@ -1,0 +1,463 @@
+# Home Assistant's side of Justin's lists, as a package: copy it to
+# /homeassistant/packages/lists.yaml and restart. configuration.yaml needs
+# `homeassistant: packages: !include_dir_named packages` once, and
+# secrets.yaml needs lists_auth ("Bearer " and the key in agents' SOPS file,
+# lists/keys/ha). Then expose the scripts to Assist. The steps are in
+# Justin's vault, 02. Areas/Homelab/Hosts/home-assistant.md ("Lists").
+#
+# There are two ways in:
+# - Fixed sentences, matched before the model: common groceries
+#   (sentences.yaml and ListsAddShopping below), and ticking off, checking
+#   and reading a list (the automation). When the gateway can't do what a
+#   fixed sentence said (no such list, or it has a question), the automation
+#   hands the whole sentence to the local model.
+# - The local model, for everything else. The scripts are its tools, and
+#   instructions.md is what it's told about them.
+#
+# Every answer's wording comes from the vault service (notes.py, "Lists"),
+# through the gateway (../gateway.py). The lists-gateway check makes sure
+# every operation and argument here is one the gateway takes.
+
+rest_command:
+  lists:
+    url: "https://lists.lab118.xyz/v1/{{ op }}"
+    method: post
+    headers:
+      authorization: !secret lists_auth
+    content_type: application/json
+    payload: "{{ args | to_json }}"
+    timeout: 10
+
+intent_script:
+  ListsAddShopping:
+    action:
+      - action: rest_command.lists
+        data:
+          op: add_to_list
+          args:
+            list: shopping
+            items: "{{ [item, item2 | default(''), item3 | default('')] | select | list }}"
+        response_variable: r
+      - stop: ""
+        response_variable: r
+    speech:
+      text: >-
+        {{ action_response.content.say if action_response.content is mapping
+           else "I couldn't reach your lists." }}
+
+automation:
+  - id: lists_by_voice
+    alias: Lists by voice
+    description: >-
+      The fixed sentences for Justin's lists: ticking off, checking and reading one. When the gateway can't do
+      what was said, the whole sentence goes to the local model. Adding is in custom_sentences/en/lists.yaml.
+    mode: parallel
+    triggers:
+      - trigger: conversation
+        id: tick
+        command:
+          - "(tick|cross|check) {item} off [the|my] {list} [list]"
+          - "remove {item} from [the|my] {list} [list]"
+      - trigger: conversation
+        id: check
+        command:
+          - "is {item} on [the|my] {list} [list]"
+      - trigger: conversation
+        id: read
+        command:
+          - "what's on [the|my] {list} [list]"
+          - "what is on [the|my] {list} [list]"
+          - "read [me] [the|my] {list} [list]"
+      - trigger: conversation
+        id: lists
+        command:
+          - "what lists do I have"
+          - "what are my lists"
+    actions:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: >-
+            {{ {'tick': 'tick_off_list', 'check': 'read_list', 'read': 'read_list', 'lists': 'lists'}[trigger.id] }}
+          args:
+            list: "{{ trigger.slots.get('list', '') }}"
+            item: "{{ trigger.slots.get('item', '') }}"
+        response_variable: r
+      - variables:
+          reached: "{{ r is defined and r.content is mapping and 'say' in r.content }}"
+          # The local model's agent: the one conversation agent that isn't Home Assistant's own.
+          model: >-
+            {{ states.conversation | map(attribute='entity_id')
+               | reject('eq', 'conversation.home_assistant') | first | default('') }}
+      - if:
+          - condition: template
+            value_template: "{{ reached and not r.content.ok and model != '' }}"
+        then:
+          - action: conversation.process
+            continue_on_error: true
+            data:
+              agent_id: "{{ model }}"
+              text: "{{ trigger.sentence }}"
+            response_variable: reply
+          - set_conversation_response: >-
+              {{ reply.response.speech.plain.speech
+                 if reply is defined and reply.response is mapping and reply.response.speech is mapping
+                 else r.content.say }}
+        else:
+          - set_conversation_response: >-
+              {{ r.content.say if reached else "I couldn't reach your lists." }}
+
+# The local model's tools. A script's id is the tool's name, and its
+# description and fields are what the model sees. Each answers with say
+# (what happened, or a question to ask), and the ones that change a list with
+# changed (whether anything was saved).
+script:
+  add_to_list:
+    alias: Add to a list
+    description: >-
+      Adds items to one of Justin's lists, all in one call. It checks each item isn't on the list already, and
+      says what it did.
+    mode: parallel
+    fields:
+      list:
+        name: List
+        description: >-
+          The list's name, like Shopping (food and household things) or Christmas Shopping. Leave it out when
+          every item is for a person who has a section on just one list.
+        required: false
+        selector:
+          text:
+      items:
+        name: Items
+        description: >-
+          The items, one per entry ("milk", "eggs"; "mac and cheese" is one item). "a scarf for Ruby" goes
+          under Ruby.
+        required: true
+        selector:
+          text:
+            multiple: true
+      section:
+        name: Section
+        description: A person or group on the list to put every item under.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: add_to_list
+          args:
+            list: "{{ list | default('') }}"
+            items: "{{ items if items is list else ([items] if items is defined and items else []) }}"
+            section: "{{ section | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  tick_off_list:
+    alias: Tick off a list
+    description: >-
+      Takes items off one of Justin's lists: ones he bought or did, or ones he doesn't need after all (dropped).
+      With a section and no items, it takes that whole section off.
+    mode: parallel
+    fields:
+      list:
+        name: List
+        description: The list's name. Leave it out to look on every list.
+        required: false
+        selector:
+          text:
+      items:
+        name: Items
+        description: The items, one per entry.
+        required: false
+        selector:
+          text:
+            multiple: true
+      section:
+        name: Section
+        description: >-
+          The person or group the items are under, when the same item is under two. With no items, the section
+          to take off.
+        required: false
+        selector:
+          text:
+      dropped:
+        name: Dropped
+        description: >-
+          True when he doesn't need them after all ("never mind the whiskey"), rather than bought them.
+        required: false
+        selector:
+          boolean:
+      with_items:
+        name: With items
+        description: >-
+          True only once he has said yes to taking off a section that still has items on it.
+        required: false
+        selector:
+          boolean:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: tick_off_list
+          args:
+            list: "{{ list | default('') }}"
+            items: "{{ items if items is list else ([items] if items is defined and items else []) }}"
+            section: "{{ section | default('') }}"
+            dropped: "{{ dropped | default(false) }}"
+            with_items: "{{ with_items | default(false) }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  read_list:
+    alias: What's on a list
+    description: >-
+      Reads one of Justin's lists, by section, or says whether an item is on it. With no list it gives every
+      list and its sections, or, with an item, which lists have that item. Use it rather than guessing.
+    mode: parallel
+    fields:
+      list:
+        name: List
+        description: The list's name. Leave it out for all of them.
+        required: false
+        selector:
+          text:
+      item:
+        name: Item
+        description: One item to look for, if that's the question.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: "{{ 'read_list' if list | default('') or item | default('') else 'lists' }}"
+          args:
+            list: "{{ list | default('') }}"
+            item: "{{ item | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+            result: "{{ r.content.result if r is defined and r.content is mapping and r.content.ok else {} }}"
+      - stop: ""
+        response_variable: answer
+
+  start_list:
+    alias: Start a list
+    description: >-
+      Starts one of Justin's lists, with its sections (a person each, for gifts) and items, in one call. When
+      he has a list with that name already, it adds to that one instead, so there's no need to check first.
+    mode: parallel
+    fields:
+      name:
+        name: Name
+        description: The list's name, like Christmas Shopping.
+        required: true
+        selector:
+          text:
+      sections:
+        name: Sections
+        description: The people or groups to make a section for, one per entry.
+        required: false
+        selector:
+          text:
+            multiple: true
+      items:
+        name: Items
+        description: Items to put on it, one per entry. "Pick out a gift for Mom" goes under Mom.
+        required: false
+        selector:
+          text:
+            multiple: true
+      separate:
+        name: Separate
+        description: >-
+          True only once he has said to start a new list rather than use one with a similar name.
+        required: false
+        selector:
+          boolean:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: create_list
+          args:
+            name: "{{ name }}"
+            sections: "{{ sections if sections is list else ([sections] if sections is defined and sections else []) }}"
+            items: "{{ items if items is list else ([items] if items is defined and items else []) }}"
+            separate: "{{ separate | default(false) }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  rename_on_list:
+    alias: Rename on a list
+    description: >-
+      Renames a section, an item, or a whole list. Renaming a section to one that's there already merges the
+      two, which fixes a misheard name (Mob for Mom).
+    mode: parallel
+    fields:
+      list:
+        name: List
+        description: The list's name.
+        required: true
+        selector:
+          text:
+      old:
+        name: Old
+        description: The section, item or list name as it is now.
+        required: true
+        selector:
+          text:
+      new:
+        name: New
+        description: What it should be called.
+        required: true
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: rename_on_list
+          args:
+            list: "{{ list }}"
+            old: "{{ old }}"
+            new: "{{ new }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  move_on_list:
+    alias: Move on a list
+    description: >-
+      Moves an item to another person or group on its list, to another list, or both ("the scarf is for Theo
+      instead", "put the whiskey on the Christmas list").
+    mode: parallel
+    fields:
+      item:
+        name: Item
+        description: The item as it's on the list, like "scarf", without who it's for.
+        required: true
+        selector:
+          text:
+      list:
+        name: List
+        description: The list it's on now. Leave it out to look on every list.
+        required: false
+        selector:
+          text:
+      to_section:
+        name: To section
+        description: >-
+          Who or what it should go under from now on: Theo, for "the scarf is for Theo, not Ruby".
+        required: false
+        selector:
+          text:
+      to_list:
+        name: To list
+        description: The list it should go to, when that's another list.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: move_on_list
+          args:
+            item: "{{ item }}"
+            list: "{{ list | default('') }}"
+            to_section: "{{ to_section | default('') }}"
+            to_list: "{{ to_list | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  archive_list:
+    alias: Archive a list
+    description: >-
+      Puts away a list Justin is done with (last year's Christmas), in his notes' archive; nothing is deleted.
+      Only when he asks for it.
+    mode: parallel
+    fields:
+      list:
+        name: List
+        description: The list's name.
+        required: true
+        selector:
+          text:
+      with_items:
+        name: With items
+        description: True only once he has said yes to archiving a list that still has items on it.
+        required: false
+        selector:
+          boolean:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: archive_list
+          args:
+            list: "{{ list }}"
+            with_items: "{{ with_items | default(false) }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  find_recipe:
+    alias: Find a recipe
+    description: >-
+      Looks up Justin's recipes by what they're for ("tacos", "chili") and gives each one's ingredients. Use it
+      before adding what a meal needs, then add them with add_to_list. It says when he has none.
+    mode: parallel
+    fields:
+      query:
+        name: Recipe
+        description: What the recipe is for, like tacos.
+        required: true
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: find_recipe
+          args:
+            query: "{{ query }}"
+        response_variable: r
+      - variables:
+          answer:
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the recipes.' }}"
+            recipes: "{{ r.content.result.recipes if r is defined and r.content is mapping and r.content.ok else [] }}"
+      - stop: ""
+        response_variable: answer

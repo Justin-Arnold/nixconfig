@@ -86,21 +86,41 @@ too, in the same commit. Retire a note by moving it to `Archive/`. {WRITES}""",
 DESCRIPTIONS.update({
     "lists": f"""Justin's lists: each one's name, path, aliases, sections and how many items are on it. {LISTS}""",
     "read_list": f"""What's on one list, by section (a list can have a section per person, like `Sam` on \
-Christmas Ideas). With item, whether that item is on it, as found (or null) and any similar items. {LISTS}""",
+Christmas Ideas). With item, whether that item is on it, as found (or null) and any similar items. With item and no \
+list, it's looked for on every list (places says where); with neither, it's the same as lists. {LISTS}""",
     "add_to_list": f"""Add an item to a list, or several with items (one per entry: "milk", "eggs"; "mac and \
 cheese" is one). Each is checked first: one that's already there (the same words, a plural, or a typo) changes \
 nothing and its status is "already"; one ticked off in Obsidian but not cleared yet is put back ("back"); otherwise \
 it's "added", with any similar items (milk next to oat milk) in similar. All of it is one commit. section puts them \
 under that `##` heading, made if it's missing; without one, "necklace for Sam" goes under Sam on a list that has \
-sections or is empty. {LISTS} {LIST_WRITES}""",
+sections or is empty. list can be left out when every item names a person whose section is on just one list ("a \
+scarf for Ruby"); otherwise the answer asks which list. When a new section is a letter away from one that's there \
+(Mob and Mom), near_sections says so: ask Justin whether it was misheard, and fix it with rename_on_list. {LISTS} \
+{LIST_WRITES}""",
     "tick_off_list": f"""Tick an item off a list, or several with items, which removes their lines (Justin \
-bought them, or they're done). Each one's status "missing" says it wasn't on the list. {LISTS} {LIST_WRITES}""",
+bought them, or they're done). Each one's status "missing" says it wasn't on the list. list can be left out: the \
+item is looked for on every list. An item under two sections is refused with a question (which one?): give \
+section. dropped true is for what Justin doesn't need after all ("never mind the whiskey"), so the history doesn't \
+count it as bought. section with no item takes that whole section off; one with items still on it needs \
+with_items, and is otherwise refused with a question to ask him. {LISTS} {LIST_WRITES}""",
     "find_recipe": f"""Find Justin's recipes by name ("tacos", "chili"), with each one's ingredients: notes \
 tagged recipe, and the recipes in his Recipe Book. Up to three, best first; match says how close. Use it before \
 adding what a meal needs, and say when he has no recipe for it. {LISTS}""",
-    "create_list": f"""Start a new list called name, with up to 5 aliases (other names Justin might say). \
-It's linked from `02. Areas/Lists/Lists.md`. Refused if a list has that name or alias already. Start one only when \
-Justin asks for it. {LISTS} {LIST_WRITES}""",
+    "create_list": f"""Start a list called name, with up to 5 aliases (other names Justin might say), linked \
+from `02. Areas/Lists/Lists.md`; or, when a list has that name or alias already, add to that one (status \
+"exists"). sections are made empty (a person each, for gifts), and items go in like add_to_list's ("pick out a \
+gift for Mom" goes under Mom), all in one commit. A name that shares a word with another list's (Christmas Shopping \
+and Christmas Ideas) is refused with a question: ask Justin, then use that list, or call again with separate true. \
+Start one only when Justin asks for it. {LISTS} {LIST_WRITES}""",
+    "rename_on_list": f"""Rename something on a list. old is a section (renamed; or merged into the section \
+called new when there is one, which fixes a misheard name like Mob for Mom), an item, or the list's own name (its \
+note is renamed, and links to it follow). {LISTS} {LIST_WRITES}""",
+    "move_on_list": f"""Move an item to another section (to_section, made if it's missing), to another list \
+(to_list), or both. list can be left out: the item is looked for on every list. An item that's at the target \
+already isn't doubled. {LISTS} {LIST_WRITES}""",
+    "archive_list": f"""Move a list that's done with (last year's Christmas) to `07. Archive/Lists/`, and off \
+`Lists.md`; nothing is deleted. One with items still on it is refused with a question unless with_items. Only when \
+Justin asks. {LISTS} {LIST_WRITES}""",
 })
 READ_TOOLS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list",
               "find_recipe"]
@@ -226,26 +246,41 @@ def main():
         return answer("lists")
 
     @tool("read_list", "Read a list")
-    def read_list(list: str, item: str = "") -> str:
+    def read_list(list: str = "", item: str = "") -> str:
         return answer("read_list", list=list, item=item)
 
     @tool("add_to_list", "Add to a list")
-    def add_to_list(list: str, item: str = "", items: list[str] | None = None, section: str = "",
+    def add_to_list(list: str = "", item: str = "", items: list[str] | None = None, section: str = "",
                     message: str = "") -> str:
         return answer("add_to_list", list=list, item=item, items=items or [], section=section, message=message)
 
     @tool("tick_off_list", "Tick off a list item", destructive=True)
-    def tick_off_list(list: str, item: str = "", items: list[str] | None = None, section: str = "",
-                      message: str = "") -> str:
-        return answer("tick_off_list", list=list, item=item, items=items or [], section=section, message=message)
+    def tick_off_list(list: str = "", item: str = "", items: list[str] | None = None, section: str = "",
+                      dropped: bool = False, with_items: bool = False, message: str = "") -> str:
+        return answer("tick_off_list", list=list, item=item, items=items or [], section=section, dropped=dropped,
+                      with_items=with_items, message=message)
 
     @tool("find_recipe", "Find a recipe")
     def find_recipe(query: str) -> str:
         return answer("find_recipe", query=query)
 
     @tool("create_list", "Start a list")
-    def create_list(name: str, aliases: list[str] | None = None, message: str = "") -> str:
-        return answer("create_list", name=name, aliases=aliases or [], message=message)
+    def create_list(name: str, aliases: list[str] | None = None, sections: list[str] | None = None,
+                    items: list[str] | None = None, separate: bool = False, message: str = "") -> str:
+        return answer("create_list", name=name, aliases=aliases or [], sections=sections or [], items=items or [],
+                      separate=separate, message=message)
+
+    @tool("rename_on_list", "Rename on a list", destructive=True)
+    def rename_on_list(list: str, old: str, new: str, message: str = "") -> str:
+        return answer("rename_on_list", list=list, old=old, new=new, message=message)
+
+    @tool("move_on_list", "Move a list item")
+    def move_on_list(item: str, list: str = "", to_section: str = "", to_list: str = "", message: str = "") -> str:
+        return answer("move_on_list", list=list, item=item, to_section=to_section, to_list=to_list, message=message)
+
+    @tool("archive_list", "Archive a list", destructive=True)
+    def archive_list(list: str, with_items: bool = False, message: str = "") -> str:
+        return answer("archive_list", list=list, with_items=with_items, message=message)
 
     server.run()
 

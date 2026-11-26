@@ -14,11 +14,15 @@ with.
                  Authorization: Bearer <the client's key>
   GET  /health   whether the gateway is up (it doesn't ask the vault)
 
-The operations are lists, read_list (list, item), add_to_list and
-tick_off_list (list, item or items, section), create_list (name, aliases)
-and find_recipe (query): a recipe's ingredients, for "add what I need for
-tacos". It can read nothing else. A refusal is still 200, with ok false and say giving the reason, so Home
-Assistant speaks it. A missing or wrong key is 401, and an unknown path 404.
+The operations are lists; read_list (list, item); add_to_list (list,
+item or items, section); tick_off_list (the same, and dropped, with_items);
+create_list (name, aliases, sections, items, separate), which adds to the
+list when it exists; rename_on_list (list, old, new); move_on_list (list,
+item, to_section, to_list); archive_list (list, with_items); and find_recipe
+(query): a recipe's ingredients, for "add what I need for tacos". It can
+read nothing else. A refusal is still 200, with ok false and say giving the
+reason (or a question to ask, like "Which list: ...?"), so Home Assistant
+speaks it. A missing or wrong key is 401, and an unknown path 404.
 
 It logs one line per request: the client, the operation and the outcome,
 never an item or a list's name.
@@ -41,11 +45,16 @@ ARGS = {
     "lists": set(),
     "read_list": {"list", "item"},
     "add_to_list": {"list", "item", "items", "section"},
-    "tick_off_list": {"list", "item", "items", "section"},
-    "create_list": {"name", "aliases"},
+    "tick_off_list": {"list", "item", "items", "section", "dropped", "with_items"},
+    "create_list": {"name", "aliases", "sections", "items", "separate"},
+    "rename_on_list": {"list", "old", "new"},
+    "move_on_list": {"list", "item", "to_section", "to_list"},
+    "archive_list": {"list", "with_items"},
     "find_recipe": {"query"},
 }
-LISTS = {"aliases", "items"}
+LISTS = {"aliases", "items", "sections"}
+# True or false. Home Assistant's templates can give these as text; false is left out like an empty slot.
+FLAGS = {"dropped", "with_items", "separate"}
 MAX_BODY = 16_384
 MAX_REPLY = 2_000_000
 DEADLINE = 20
@@ -93,7 +102,14 @@ def arguments(op, body):
         raise ValueError(f"{op} doesn't take {', '.join(sorted(extra))}.")
     args = {}
     for key, value in body.items():
-        if key in LISTS:
+        if key in FLAGS:
+            if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+                value = value.strip().lower() == "true"
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} is true or false.")
+            if value:
+                args[key] = True
+        elif key in LISTS:
             if not isinstance(value, list) or not all(isinstance(v, (str, int, float)) for v in value):
                 raise ValueError(f"{key} is a list of names.")
             args[key] = [str(v) for v in value]

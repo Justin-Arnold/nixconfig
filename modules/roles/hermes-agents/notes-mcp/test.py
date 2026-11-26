@@ -97,8 +97,8 @@ send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 tools = {t["name"]: t for t in (wait_for(2) or {}).get("result", {}).get("tools", [])}
 READS = ["search_notes", "read_note", "list_notes", "backlinks", "note_history", "lists", "read_list", "find_recipe"]
 WRITES = ["create_note", "append_to_note", "replace_in_note", "rewrite_note", "move_note", "add_to_list",
-          "tick_off_list", "create_list"]
-check("it lists the sixteen tools", set(tools) == set(READS + WRITES))
+          "tick_off_list", "create_list", "rename_on_list", "move_on_list", "archive_list"]
+check("it lists the nineteen tools", set(tools) == set(READS + WRITES))
 check("the read tools are marked read-only and the write tools aren't",
       all(tools[t]["annotations"]["readOnlyHint"] for t in READS)
       and not any(tools[t]["annotations"]["readOnlyHint"] for t in WRITES))
@@ -122,8 +122,19 @@ check("  ...or several items", requests[-1]["args"]["items"] == ["milk", "eggs"]
 call(send, wait_for, 10, "find_recipe", {"query": "tacos"})
 check("find_recipe forwards its query", requests[-1] == {"op": "find_recipe", "args": {"query": "tacos"}})
 call(send, wait_for, 7, "create_list", {"name": "Christmas Ideas"})
-check("create_list sends no aliases as an empty list", requests[-1]["args"] == {"name": "Christmas Ideas",
-                                                                                "aliases": [], "message": ""})
+check("create_list sends no aliases, sections or items as empty lists", requests[-1]["args"] == {
+    "name": "Christmas Ideas", "aliases": [], "sections": [], "items": [], "separate": False, "message": ""})
+call(send, wait_for, 11, "tick_off_list", {"items": ["whiskey"], "dropped": True})
+check("a tick can leave the list out, and say it was dropped", requests[-1]["args"] == {
+    "list": "", "item": "", "items": ["whiskey"], "section": "", "dropped": True, "with_items": False, "message": ""})
+call(send, wait_for, 12, "rename_on_list", {"list": "christmas", "old": "Mob", "new": "Mom"})
+check("rename_on_list forwards old and new", requests[-1] == {"op": "rename_on_list", "args": {
+    "list": "christmas", "old": "Mob", "new": "Mom", "message": ""}})
+call(send, wait_for, 13, "move_on_list", {"item": "scarf", "to_section": "Theo"})
+check("move_on_list forwards the item and where it goes", requests[-1]["args"] == {
+    "list": "", "item": "scarf", "to_section": "Theo", "to_list": "", "message": ""})
+call(send, wait_for, 14, "archive_list", {"list": "christmas"})
+check("archive_list forwards the list", requests[-1]["args"] == {"list": "christmas", "with_items": False, "message": ""})
 call(send, wait_for, 8, "lists", {})
 check("lists takes no arguments", requests[-1] == {"op": "lists", "args": {}})
 result, text = call(send, wait_for, 5, "create_note", {"path": "inbox/k.md", "content": "ghp_x", "message": "m"})

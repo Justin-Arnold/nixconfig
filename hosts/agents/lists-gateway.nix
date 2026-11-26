@@ -1,7 +1,10 @@
 # The lists gateway: Home Assistant's way to Justin's lists in the vault
-# (./notes/notes.py, "Lists"). When a sentence like "add milk to the shopping
-# list" matches, HA's voice assistant calls it with rest_command and speaks
-# the sentence it answers with. See lists-gateway/gateway.py.
+# (./notes/notes.py, "Lists"). HA's fixed sentences ("add milk") and its local
+# model's tools (starting a list, fixing a misheard name, ...) call it with
+# rest_command, and speak or read the sentence it answers with. See
+# lists-gateway/gateway.py. HA's side is a package, kept here in
+# lists-gateway/home-assistant/ and copied into HA by hand; the lists-gateway
+# check holds it to the operations the gateway takes.
 #
 # It's the one caller of the vault service that isn't an agent, and it may
 # use only the list operations (NOTES_LIST_CALLERS in ./notes.nix), so it
