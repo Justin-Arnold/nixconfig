@@ -98,7 +98,9 @@ scarf for Ruby"); otherwise the answer asks which list. When a new section is a 
 (Mob and Mom), near_sections says so: ask Justin whether it was misheard, and fix it with rename_on_list. {LISTS} \
 {LIST_WRITES}""",
     "tick_off_list": f"""Tick an item off a list, or several with items, which removes their lines (Justin \
-bought them, or they're done). Each one's status "missing" says it wasn't on the list. list can be left out: the \
+bought them, or they're done). Each one's status "missing" says it wasn't on the list, and "maybe" that only \
+items like it are (in maybe), with a question in the message ("Did you mean Bird's eye chiles?"): ask Justin, then \
+call again with the item he picks. Another spelling or a few of its words find an item. list can be left out: the \
 item is looked for on every list. An item under two sections is refused with a question (which one?): give \
 section. dropped true is for what Justin doesn't need after all ("never mind the whiskey"), so the history doesn't \
 count it as bought. section with no item takes that whole section off; one with items still on it needs \

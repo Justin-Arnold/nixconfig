@@ -50,7 +50,8 @@ automation:
     alias: Lists by voice
     description: >-
       The fixed sentences for Justin's lists: ticking off, checking and reading one. When the gateway can't do
-      what was said, the whole sentence goes to the local model. Adding is in custom_sentences/en/lists.yaml.
+      what was said, or answers with a question ("Did you mean Bell peppers?"), the whole sentence goes to the
+      local model, which can take his answer. Adding is in custom_sentences/en/lists.yaml.
     mode: parallel
     triggers:
       - trigger: conversation
@@ -91,7 +92,8 @@ automation:
                | reject('eq', 'conversation.home_assistant') | first | default('') }}
       - if:
           - condition: template
-            value_template: "{{ reached and not r.content.ok and model != '' }}"
+            value_template: >-
+              {{ reached and model != '' and (not r.content.ok or (r.content.say | string | trim)[-1:] == '?') }}
         then:
           - action: conversation.process
             continue_on_error: true

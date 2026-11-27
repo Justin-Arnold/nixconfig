@@ -955,6 +955,22 @@ def stem(word):
     return word
 
 
+def spelling(word):
+    """The same for spellings of one word, as they're heard or typed: chile, chili, chilli and chilies, brocolli
+    and broccoli, fillet and filet. Pasta and paste stay apart, and so do beer and berries."""
+    if not word.isalpha():
+        return word
+    if len(word) >= 5:
+        word = re.sub(r"(.)\1+", r"\1", word)
+    if len(word) > 4 and word.endswith("ies"):
+        word = word[:-3] + "i"
+    elif len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us")):
+        word = word[:-1]
+    if len(word) > 3 and word[-1] in "iy":
+        word = word[:-1] + "e"
+    return word
+
+
 def words(text):
     """(stem, word) pairs to compare by: case, accents, punctuation, plurals and leading filler don't count."""
     t = unicodedata.normalize("NFKD", str(text).casefold())
@@ -966,21 +982,23 @@ def words(text):
     return [(stem(w), w) for w in raw]
 
 
+def alike(a, b):
+    """Whether two words, as (stem, word), are one: equal stems, another spelling of it, or a typo in a long one."""
+    (sa, wa), (sb, wb) = a, b
+    return sa == sb or spelling(wa) == spelling(wb) or (
+        min(len(wa), len(wb)) >= 5 and difflib.SequenceMatcher(None, wa, wb).ratio() >= 0.85)
+
+
 def same(a, b):
-    """Whether two items (as words) are the same thing: equal stems, or the same words with a typo in a long one."""
-    if not a or not b:
-        return False
-    if [s for s, _ in a] == [s for s, _ in b]:
-        return True
-    return len(a) == len(b) and all(
-        sa == sb or (min(len(wa), len(wb)) >= 5 and difflib.SequenceMatcher(None, wa, wb).ratio() >= 0.85)
-        for (sa, wa), (sb, wb) in zip(a, b))
+    """Whether two items (as words) are the same thing: the same words, in order."""
+    return bool(a and b) and len(a) == len(b) and all(alike(x, y) for x, y in zip(a, b))
 
 
 def overlaps(a, b):
     """Whether one item's words are all in the other's (milk and oat milk)."""
-    sa, sb = {s for s, _ in a}, {s for s, _ in b}
-    return bool(sa and sb) and (sa <= sb or sb <= sa)
+    def within(x, y):
+        return all(any(alike(w, v) for v in y) for w in x)
+    return bool(a and b) and (within(a, b) or within(b, a))
 
 
 def name_words(name):
@@ -1363,22 +1381,52 @@ def locate(sections, spoken, target=None):
     return found
 
 
+def guesses(sections, spoken, target=None):
+    """The open items spoken might mean, when locate finds none: the ones it's part of, when it's part of several
+    ("peppers" for Bell peppers and Chile peppers), else the ones that share a word with it, most words first. At
+    most three, to ask about."""
+    want = words(spoken)
+    pool = [(s, i) for s in sections if target is None or s is target for i in s["items"] if not i["done"]]
+    close = [(s, i) for s, i in pool if overlaps(want, words(i["text"]))]
+    if close:
+        return close[:3]
+    key = [w for w in want if w[1] not in SMALL_WORDS and w[1] not in FILLER]
+    scored = [(sum(any(alike(w, h) for h in have) for w in key), s, i)
+              for s, i in pool for have in [words(i["text"])]]
+    scored = sorted((x for x in scored if x[0]), key=lambda x: -x[0])
+    return [(s, i) for _, s, i in scored[:3]]
+
+
+def did_you_mean(found):
+    """The question for guesses: "Did you mean Bird's eye chiles?"."""
+    texts = []
+    for _, i in found:
+        text = redact(i["text"])[0]
+        if text not in texts:
+            texts.append(text)
+    return f"Did you mean {spoken_or(texts)}?"
+
+
 def list_with(spoken, section=""):
     """The list an item (or several) is on, for a tick or a move that names no list. Refused with a question when
     it's on several, and when it's on none."""
     tries = [*spoken]
     if len(spoken) == 1:
         tries += [x for x in re.split(r"\s*(?:,|&|\band\b|\bplus\b)\s*", spoken[0], flags=re.I) if x.strip()]
-    def holds(sections):
+    def holds(sections, find=locate):
         target = find_section(sections, section) if section else None
         if section and not target:
             return False
-        return any(locate(sections, x, target) for x in tries)
+        return any(find(sections, x, target) for x in tries)
 
     found = lists_where(holds)
     if not found and len(spoken) == 1 and not section:
         # "take Theo off": the list with their section.
         found = lists_where(section_named(spoken[0]))
+    if not found:
+        # Only something like it ("thai chilies" for Bird's eye chiles): the one list that has that asks.
+        near = lists_where(lambda sections: holds(sections, guesses))
+        found = near if len(near) == 1 else []
     if len(found) == 1:
         return found[0]
     if found:
@@ -1413,12 +1461,11 @@ def lists(agent, via=""):
 def find_everywhere(item):
     """Whether an item is on any list, for a question that names none."""
     spoken = " ".join(text_arg(item, "item", 1000).split())
-    want = words(spoken)
     places, found = [], None
     for p, m in all_lists().items():
         _, sections = list_parts(read_text(p))
         open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
-        for s, i in matches_of(open_sections, want):
+        for s, i in locate(open_sections, spoken):
             found = found or redact(i["text"])[0]
             places.append({"list": m["title"], "section": s["name"]})
     if not places:
@@ -1440,18 +1487,17 @@ def read_list(agent, list="", item="", via=""):
     shown = [s for s in shown if s["items"] or s["section"]]
     out = {"list": title, "path": p, "sections": shown}
     if str(item).strip():
-        want = words(text_arg(item, "item", 1000))
+        spoken = " ".join(text_arg(item, "item", 1000).split())
         open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
-        hit = find_item(open_sections, want)
-        if hit:
-            s, i = hit
+        found = locate(open_sections, spoken)
+        if found:
+            s, i = found[0]
             where = f", under {s['name']}" if s["name"] else ""
             out.update(found=redact(i["text"])[0], message=f"Yes, {redact(i['text'])[0]} is on {list_phrase(title)}{where}.")
         else:
-            near = [redact(i["text"])[0] for s in open_sections for i in s["items"] if overlaps(want, words(i["text"]))]
-            spoken = " ".join(text_arg(item, "item", 1000).split())
-            out.update(found=None, similar=near[:5], message=f"No, {spoken} isn't on {list_phrase(title)}." +
-                       (f" It has {spoken_join(near[:5])}." if near else ""))
+            near = [redact(i["text"])[0] for _, i in guesses(open_sections, spoken)]
+            out.update(found=None, similar=near, message=f"No, {spoken} isn't on {list_phrase(title)}." +
+                       (f" It has {spoken_join(near)}." if near else ""))
         return out
     count = sum(len(s["items"]) for s in shown)
     if not count:
@@ -1600,18 +1646,22 @@ def add_to_list(agent, list="", item="", items=None, section="", message="", via
 
 
 def tick_one(lines, spoken, target_name):
-    """Removes the item that matches spoken: (status, item, section). The status is removed, missing, or which
-    (it's under several sections, and the item is the question to ask)."""
+    """Removes the item that matches spoken: its status, the item and section, and a question to ask. The status
+    is removed, missing, which (it's under several sections) or maybe (only items like it are there)."""
     _, sections = list_parts("\n".join(lines))
     target = find_section(sections, target_name) if target_name else None
     found = locate(sections, spoken, target)
     if not found:
-        return "missing", spoken, None
+        near = guesses(sections, spoken, target)
+        if near:
+            return {"status": "maybe", "item": spoken, "section": None, "ask": did_you_mean(near),
+                    "maybe": [redact(i["text"])[0] for _, i in near]}
+        return {"status": "missing", "item": spoken, "section": None}
     if in_several(found):
-        return "which", which_one(found), None
+        return {"status": "which", "item": spoken, "section": None, "ask": which_one(found)}
     s, i = found[0]
     remove_item(lines, i["line"])
-    return "removed", i["text"], s["name"]
+    return {"status": "removed", "item": i["text"], "section": s["name"]}
 
 
 def tick_off_list(agent, list="", item="", items=None, section="", dropped=False, with_items=False, message="",
@@ -1633,22 +1683,24 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
             return {"list": title, "path": p, "status": "missing", "items": [],
                     "message": f"{sentence(list_phrase(title))} has no {section} section."}
     done = [tick_one(lines, spoken, name) for spoken in wanted]
-    if len(wanted) == 1 and done[0][0] == "missing" and not name and find_section(sections, wanted[0]):
+    if len(wanted) == 1 and done[0]["status"] in ("missing", "maybe") and not name and find_section(sections, wanted[0]):
         # "take Theo off the Christmas list": their section.
         return drop_section(agent, via, title, wanted[0], with_items, message)
-    if len(wanted) == 1 and done[0][0] == "missing":
+    if len(wanted) == 1 and done[0]["status"] in ("missing", "maybe"):
         # "milk and eggs" as one item, when each of them is on the list.
         parts = [x for x in re.split(r"\s*(?:,|&|\band\b|\bplus\b)\s*", wanted[0], flags=re.I) if x.strip()]
         if len(parts) > 1:
             trial = lines[:]
             split = [tick_one(trial, part, name) for part in parts]
-            if all(st in ("removed", "which") for st, _, _ in split) and any(st == "removed" for st, _, _ in split):
+            if all(d["status"] in ("removed", "which") for d in split) and any(d["status"] == "removed" for d in split):
                 lines[:], done = trial, split
-    which = [t for st, t, _ in done if st == "which"]
+    which = [d["ask"] for d in done if d["status"] == "which"]
     if which:
         raise Refused(which[0])
-    removed = [(t, s) for st, t, s in done if st == "removed"]
-    missing = [t for st, t, _ in done if st == "missing"]
+    removed = [(d["item"], d["section"]) for d in done if d["status"] == "removed"]
+    # Only items like it: ask about the first, last, and count the others as not there.
+    maybe = [d for d in done if d["status"] == "maybe"]
+    missing = [d["item"] for d in done if d["status"] == "missing" or any(d is m for m in maybe[1:])]
     phrase = list_phrase(title)
     out = []
     if removed:
@@ -1656,8 +1708,12 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
     if missing:
         verb = "isn't" if len(missing) == 1 else "aren't"
         out.append(f"{sentence(spoken_join(missing))} {verb} on {'it' if removed else phrase}.")
-    result = {"list": title, "path": p, "items": [{"item": redact(t)[0], "status": st, "section": s} for st, t, s in done],
-              "status": "removed" if removed else "missing", "message": " ".join(out)}
+    if maybe:
+        out.append(maybe[0]["ask"])
+    items = [{"item": redact(d["item"])[0], "status": d["status"], "section": d["section"],
+              **({"maybe": d["maybe"]} if "maybe" in d else {})} for d in done]
+    result = {"list": title, "path": p, "items": items, "message": " ".join(out),
+              "status": "removed" if removed else "maybe" if maybe else "missing"}
     if removed:
         result["item"], result["section"] = redact(removed[0][0])[0], removed[0][1]
         count_write(agent)
@@ -1744,7 +1800,8 @@ def rename_on_list(agent, list="", old="", new="", message="", via=""):
         return {"list": title, "path": p, "status": "renamed", "item": to, "commit": commit_id, "message": said}
     if any(same(name_words(old), name_words(n)) for n in [title, *meta["aliases"]]):
         return rename_list(agent, via, p, title, lines, clean_list_name(new), message)
-    raise Refused(f"{sentence(phrase)} has no {old} on it.")
+    near = guesses(sections, old)
+    raise Refused(did_you_mean(near) if near else f"{sentence(phrase)} has no {old} on it.")
 
 
 def rename_section(agent, via, p, title, lines, sections, s, to, message):
@@ -1825,7 +1882,8 @@ def move_on_list(agent, list="", item="", to_section="", to_list="", message="",
     src_lines, src_sections = list_parts(read_text(src))
     found = locate(src_sections, spoken)
     if not found:
-        raise Refused(f"{sentence(spoken)} isn't on {list_phrase(src_title)}.")
+        near = guesses(src_sections, spoken)
+        raise Refused(did_you_mean(near) if near else f"{sentence(spoken)} isn't on {list_phrase(src_title)}.")
     if in_several(found) and dst == src and name:
         # "the scarf is for Theo": the one that isn't under Theo already.
         found = [(s, i) for s, i in found if not (s["name"] and same(words(name), words(s["name"])))] or found

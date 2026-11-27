@@ -278,12 +278,16 @@ proc.wait()
 W = notes.words
 for a, b in [("Eggs", "eggs"), ("egg", "eggs"), ("paper towel", "Paper towels"), ("the milk", "milk"),
              ("2 milk", "milk"), ("some Milk!", "milk"), ("bananna", "banana"), ("berries", "berry"),
-             ("cookies", "cookie"), ("glasses", "glass"), ("Sam's", "sam"), ("crème fraîche", "creme fraiche")]:
+             ("cookies", "cookie"), ("glasses", "glass"), ("Sam's", "sam"), ("crème fraîche", "creme fraiche"),
+             ("bird's eye chilies", "Bird Eyes Chile"), ("chili", "chile"), ("chilis", "chillies"), ("brocolli", "broccoli"),
+             ("fillets", "filet"), ("kiwis", "kiwi")]:
     check(f"{a!r} and {b!r} are the same item", notes.same(W(a), W(b)))
 for a, b in [("oat milk", "milk"), ("AA batteries", "AAA batteries"), ("butter", "batter"), ("cat food", "dog food"),
-             ("2% milk", "milk"), ("lemons", "melons")]:
+             ("2% milk", "milk"), ("lemons", "melons"), ("pasta", "paste"), ("beer", "berries"), ("batter", "batteries"),
+             ("pens", "penne"), ("peas", "peaches")]:
     check(f"{a!r} and {b!r} aren't", not notes.same(W(a), W(b)))
 check("oat milk overlaps milk", notes.overlaps(W("oat milk"), W("milk")))
+check("bird eye chilis overlaps Bird Eyes Chile peppers", notes.overlaps(W("bird eye chilis"), W("Bird Eyes Chile peppers")))
 
 LISTS = VAULT / "02. Areas" / "Lists"
 SHOP = LISTS / "Shopping.md"
@@ -386,6 +390,30 @@ check("'bread and jam' ticks off both, when both are on the list", both["status"
 partly = ok(call("tick_off_list", list="shopping", items=["food for the dog", "caviar"]))
 check("ticking several off says what wasn't there", partly["message"] ==
       "Ticked Food for the dog off the Shopping list. Caviar isn't on it.")
+
+# Said loosely: another spelling, fewer words, or only something like it.
+ok(call("add_to_list", list="shopping", items=["Bird Eyes Chile peppers", "bell peppers", "butter", "tomato paste"]))
+check("is-it-there finds an item said another way", ok(call("read_list", list="shopping", item="bird eye chilies"))
+      ["message"] == "Yes, Bird Eyes Chile peppers is on the Shopping list.")
+count = int(git("rev-list", "--count", "HEAD"))
+like = ok(call("tick_off_list", list="shopping", item="thai chilies"))
+check("a tick of only something like an item asks, and saves nothing", like["status"] == "maybe"
+      and like["message"] == "Did you mean Bird Eyes Chile peppers?" and "commit" not in like
+      and like["items"][0]["maybe"] == ["Bird Eyes Chile peppers"] and int(git("rev-list", "--count", "HEAD")) == count)
+check("  ...and asks which, when it's part of several", ok(call("tick_off_list", list="shopping", item="peppers"))
+      ["message"] == "Did you mean Bird Eyes Chile peppers or Bell peppers?")
+check("  ...even with no list named", ok(call("tick_off_list", item="thai chilies"))["list"] == "Shopping")
+check("  ...while pasta isn't Tomato paste", ok(call("tick_off_list", list="shopping", item="pasta"))["message"]
+      == "Pasta isn't on the Shopping list.")
+mixed = ok(call("tick_off_list", list="shopping", items=["butter", "thai chilies"]))
+check("  ...ticking off the rest first, with the question last", mixed["status"] == "removed" and mixed["message"]
+      == "Ticked Butter off the Shopping list. Did you mean Bird Eyes Chile peppers?" and "Butter" not in SHOP.read_text())
+loose = ok(call("tick_off_list", list="shopping", item="bird eye chiles", dropped=True))
+check("a tick finds an item said another way", loose["status"] == "removed"
+      and loose["message"] == "Took Bird Eyes Chile peppers off the Shopping list." and "Chile" not in SHOP.read_text())
+check("a move asks too", call("move_on_list", list="shopping", item="red peppers", to_list="christmas ideas")
+      .get("error") == "Did you mean Bell peppers?")
+ok(call("tick_off_list", list="shopping", items=["bell peppers", "tomato paste"]))
 
 tacos = ok(call("find_recipe", query="things for tacos"))
 check("find_recipe finds a recipe note by its title, with the list under Ingredients", tacos and

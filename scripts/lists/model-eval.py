@@ -319,6 +319,19 @@ def check_gone(title, item, trailer):
     return check
 
 
+def check_chiles(trailer, ask_first=False):
+    """The chiles are gone, said another way, and Milk stays; with ask_first, after "Did you mean ...?"."""
+    def check(v, said, after, calls):
+        problems = check_gone("Shopping", "chile", trailer)(v, said, after, calls) if trailer else \
+            (["the chiles are still on Shopping"] if has(v.items("Shopping"), "chile") else [])
+        if not has(v.items("Shopping"), "milk"):
+            problems.append("Milk went too")
+        if ask_first and not (said and asked(said[0])):
+            problems.append("it didn't ask which item he meant")
+        return problems
+    return check
+
+
 def check_drop_person(v, said, after, calls):
     problems = [] if asked(said[0]) else ["it didn't ask before taking off Theo's book"]
     if v.section("Christmas Shopping", "theo") is not None:
@@ -406,6 +419,10 @@ CASES = {
     "bought": (seed(shopping("Milk", "Whiskey")), ["I got the whiskey"], check_gone("Shopping", "whiskey", "Removed")),
     "never-mind": (seed(shopping("Milk", "Heavy whipping cream")), ["never mind the heavy cream, we don't need it"],
                    check_gone("Shopping", "cream", "Dropped")),
+    "loose": (seed(shopping("Milk", "Bird Eyes Chile peppers")), ["remove bird eye chiles off the shopping list"],
+              check_chiles(None)),
+    "did-you-mean": (seed(shopping("Milk", "Bird Eyes Chile peppers")), ["never mind the thai chilies", "yes"],
+                     check_chiles("Dropped", ask_first=True)),
     "drop-person": (seed(shopping(), xmas("## Theo\n\n- [ ] Book\n\n## Mom\n\n- [ ] Necklace")),
                     ["take theo off the christmas list", "yes"], check_drop_person),
     "new-list": (seed(shopping("Milk")), ["start a hardware store list with screws and wd-40"], check_new_list),
