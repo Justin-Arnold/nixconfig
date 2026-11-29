@@ -15,6 +15,14 @@ intents:
           - "(we're|we are) (out of|low on|running low on) {item}"
           - "we need {item}"
 lists:
+  # Home Assistant's own Shopping List sentences ("add X to the shopping
+  # list", "remove X off the shopping list") load whether or not that
+  # integration is there, and take any X. Without the integration they have
+  # no handler, so the voice pipeline fails (intent-failed: the Voice PE goes
+  # red and says nothing) instead of asking the model. An empty list here
+  # replaces their wildcard, so they never match.
+  shopping_list_item:
+    values: []
   item:
     values:
       - milk

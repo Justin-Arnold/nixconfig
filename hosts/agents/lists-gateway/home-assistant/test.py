@@ -115,6 +115,8 @@ sentences = yaml.load(SENTENCES.read_text(), Loader=Loader)
 check("the fixed sentences are for the intent script", set(sentences["intents"]) == set(package["intent_script"]))
 values = sentences["lists"]["item"]["values"]
 check("  ...with their items, each once", len(values) > 100 and len(values) == len(set(values)))
+check("  ...and Home Assistant's own Shopping List sentences turned off",
+      sentences["lists"].get("shopping_list_item") == {"values": []})
 
 if failures:
     sys.exit(f"{len(failures)} check(s) failed")
