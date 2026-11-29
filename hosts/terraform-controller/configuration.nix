@@ -26,7 +26,6 @@
     "proxmox/PROXMOX_VE_API_TOKEN" = { };
     "hetzner/pangolin/HCLOUD_TOKEN" = { };
     "onepassword/OP_SERVICE_ACCOUNT_TOKEN" = { };
-    "nocodb/NC_AUTH_JWT_SECRET" = { };
     "github/cli_token" = { };
     
     "ssh/ansible_controller/public" = {
