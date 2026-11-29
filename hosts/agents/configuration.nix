@@ -175,8 +175,7 @@ in
   agents.lists.enable = true;
 
   # Justin's recipes on the kitchen printer, when Home Assistant or an agent
-  # asks the vault service to print one (./recipe-print.nix). The printer has
-  # to be on when this host is switched.
+  # asks the vault service to print one (./recipe-print.nix).
   agents.recipePrint.enable = true;
 
   # The TrueNAS share for ./backup.nix, by address so the mount never waits

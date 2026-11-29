@@ -13,9 +13,11 @@
 # The printer is a Brother HL-L2465DW. Its address is reserved in OPNsense
 # (Justin's vault, 02. Areas/Homelab/Devices/Brother HL-L2465DW.md).
 #
-# Gotcha: hardware.printers asks the printer for its details when the host is
-# switched (lpadmin -m everywhere), so the printer has to be on then; if it
-# isn't, ensure-printers fails, and works on the next switch.
+# Gotcha: hardware.printers makes the queue from what the printer says about
+# itself (lpadmin -m everywhere) in CUPS's postStart. CUPS is socket-activated,
+# so that's on the first print after a boot or a switch, not during the switch.
+# If the printer is off then, CUPS fails to start and that print with it; the
+# next print tries again.
 { config, lib, pkgs, ... }:
 let
   cfg = config.agents.recipePrint;
