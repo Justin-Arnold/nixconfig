@@ -191,9 +191,11 @@ in
     };
   };
 
-  # Gneiss's Vicinae theme, from the gneiss flake input. Vicinae restarts
-  # when it changes, as it does for programs.vicinae.themes.
-  xdg.configFile."vicinae/themes/gneiss.toml".source = gneiss.vicinae;
+  # Gneiss's Vicinae theme, from the gneiss flake input. Vicinae reads
+  # themes from its data folder, not its config folder: a theme name it
+  # can't find falls back to its own default. It restarts when the theme
+  # changes, as it does for programs.vicinae.themes.
+  xdg.dataFile."vicinae/themes/gneiss.toml".source = gneiss.vicinae;
   systemd.user.services.vicinae.Unit.X-Restart-Triggers = [ "${gneiss.vicinae}" ];
 
   wayland.windowManager.hyprland = {
