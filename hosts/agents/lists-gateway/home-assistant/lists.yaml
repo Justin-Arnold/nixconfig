@@ -14,9 +14,9 @@
 # - The local model, for everything else. The scripts are its tools, and
 #   instructions.md is what it's told about them.
 #
-# Every answer's wording comes from the vault service (notes.py, "Lists"),
-# through the gateway (../gateway.py). The lists-gateway check makes sure
-# every operation and argument here is one the gateway takes.
+# Every answer's wording comes from the vault service (notes.py, "Lists" and
+# "Recipes"), through the gateway (../gateway.py). The lists-gateway check
+# makes sure every operation and argument here is one the gateway takes.
 
 rest_command:
   lists:
@@ -439,8 +439,9 @@ script:
   find_recipe:
     alias: Find a recipe
     description: >-
-      Looks up Justin's recipes by what they're for ("tacos", "chili") and gives each one's ingredients. Use it
-      before adding what a meal needs, then add them with add_to_list. It says when he has none.
+      Looks up Justin's recipes by what they're for ("tacos", "chili") and gives each one's ingredients, their
+      amounts, how many it serves, and what he's trying next time. For questions about a recipe. It says when
+      he has none.
     mode: parallel
     fields:
       query:
@@ -461,5 +462,212 @@ script:
           answer:
             say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the recipes.' }}"
             recipes: "{{ r.content.result.recipes if r is defined and r.content is mapping and r.content.ok else [] }}"
+      - stop: ""
+        response_variable: answer
+
+  add_recipe_to_list:
+    alias: Add a recipe to a list
+    description: >-
+      Adds everything one of Justin's recipes needs to a list, Shopping unless he names another, in one call. It
+      leaves off salt, pepper, oil and water, and what's on the list already, and can scale the recipe first. It
+      says what it added, or that he has no such recipe.
+    mode: parallel
+    fields:
+      recipe:
+        name: Recipe
+        description: The recipe's name or what it's for, like clam chowder or tacos.
+        required: true
+        selector:
+          text:
+      servings:
+        name: Servings
+        description: How many it should feed, only when he says ("for 8"). Not with scale.
+        required: false
+        selector:
+          number:
+            min: 1
+            max: 100
+      scale:
+        name: Scale
+        description: How many times the recipe, only when he says ("doubled" is 2, "half" is 0.5). Not with servings.
+        required: false
+        selector:
+          number:
+            min: 0.1
+            max: 20
+            step: 0.1
+      list:
+        name: List
+        description: The list, only when he names one that isn't Shopping.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: add_recipe_to_list
+          args:
+            recipe: "{{ recipe }}"
+            servings: "{{ servings | default('') }}"
+            scale: "{{ scale | default('') }}"
+            list: "{{ list | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the lists.' }}"
+      - stop: ""
+        response_variable: answer
+
+  note_recipe_change:
+    alias: Note a recipe change
+    description: >-
+      Writes down something to try next time on one of Justin's recipes: more or less of an ingredient, a new
+      one, or a change in how it's made. It never changes the recipe itself; that waits until he has cooked it
+      and said it worked. It reads the change back, or asks how much.
+    mode: parallel
+    fields:
+      recipe:
+        name: Recipe
+        description: The recipe's name or what it's for, like clam chowder or tacos.
+        required: true
+        selector:
+          text:
+      change:
+        name: Change
+        description: >-
+          His words for what to change or why ("needs more basil flavor", "bloom the spices first").
+        required: false
+        selector:
+          text:
+      ingredient:
+        name: Ingredient
+        description: The ingredient it's about, when it's about one, as he said it ("basil"). A new one is added.
+        required: false
+        selector:
+          text:
+      amount:
+        name: Amount
+        description: >-
+          How much of the ingredient next time, as he said it ("3 tbsp", "3"), or more or less when he didn't
+          say how much.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: note_recipe_change
+          args:
+            recipe: "{{ recipe }}"
+            change: "{{ change | default('') }}"
+            ingredient: "{{ ingredient | default('') }}"
+            amount: "{{ amount | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the recipes.' }}"
+      - stop: ""
+        response_variable: answer
+
+  settle_recipe_change:
+    alias: Settle a recipe change
+    description: >-
+      For after Justin has cooked a recipe with a change he was trying. Kept puts the change into the recipe;
+      dropped leaves the recipe as it was. It asks which change when there are several.
+    mode: parallel
+    fields:
+      recipe:
+        name: Recipe
+        description: The recipe's name or what it's for, like clam chowder or tacos.
+        required: true
+        selector:
+          text:
+      verdict:
+        name: Verdict
+        description: kept when it worked or he wants to keep it, dropped when it didn't.
+        required: true
+        selector:
+          select:
+            options:
+              - kept
+              - dropped
+      change:
+        name: Change
+        description: Which change, in his words ("the basil"), or all. Leave it out when he doesn't say.
+        required: false
+        selector:
+          text:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: settle_recipe_change
+          args:
+            recipe: "{{ recipe }}"
+            verdict: "{{ verdict }}"
+            change: "{{ change | default('') }}"
+        response_variable: r
+      - variables:
+          answer:
+            changed: "{{ r is defined and r.content is mapping and r.content.ok and r.content.result.get('commit') is string }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the recipes.' }}"
+      - stop: ""
+        response_variable: answer
+
+  print_recipe:
+    alias: Print a recipe
+    description: >-
+      Prints one of Justin's recipes on the kitchen printer, laid out to cook from, with what he's trying next
+      time in. It can scale the recipe first.
+    mode: parallel
+    fields:
+      recipe:
+        name: Recipe
+        description: The recipe's name or what it's for, like clam chowder or tacos.
+        required: true
+        selector:
+          text:
+      servings:
+        name: Servings
+        description: How many it should feed, only when he says ("for 8"). Not with scale.
+        required: false
+        selector:
+          number:
+            min: 1
+            max: 100
+      scale:
+        name: Scale
+        description: How many times the recipe, only when he says ("doubled" is 2, "half" is 0.5). Not with servings.
+        required: false
+        selector:
+          number:
+            min: 0.1
+            max: 20
+            step: 0.1
+      clean:
+        name: Clean
+        description: True only when he wants it as it is, without what he's trying (to give to someone).
+        required: false
+        selector:
+          boolean:
+    sequence:
+      - action: rest_command.lists
+        continue_on_error: true
+        data:
+          op: print_recipe
+          args:
+            recipe: "{{ recipe }}"
+            servings: "{{ servings | default('') }}"
+            scale: "{{ scale | default('') }}"
+            clean: "{{ clean | default(false) }}"
+        response_variable: r
+      - variables:
+          answer:
+            sent: "{{ r is defined and r.content is mapping and r.content.ok }}"
+            say: "{{ r.content.say if r is defined and r.content is mapping else 'I could not reach the printer.' }}"
       - stop: ""
         response_variable: answer

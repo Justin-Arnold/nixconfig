@@ -143,6 +143,16 @@ for op, args in [("rename_on_list", {"list": "christmas", "old": "mob", "new": "
                  ("archive_list", {"list": "christmas", "with_items": True})]:
     request("POST", f"/v1/{op}", args)
     check(f"{op} is passed on", requests[-1] == {"op": op, "args": {**args, "via": "ha"}})
+for op, args in [("add_recipe_to_list", {"recipe": "chowder", "servings": "8"}),
+                 ("note_recipe_change", {"recipe": "fried rice", "change": "needs more basil", "ingredient": "basil",
+                                         "amount": "more"}),
+                 ("settle_recipe_change", {"recipe": "fried rice", "verdict": "kept", "change": "basil"}),
+                 ("print_recipe", {"recipe": "fried rice", "scale": "2", "clean": True})]:
+    request("POST", f"/v1/{op}", args)
+    check(f"{op} is passed on", requests[-1] == {"op": op, "args": {**args, "via": "ha"}})
+request("POST", "/v1/print_recipe", {"recipe": "chowder", "servings": 6, "clean": "false"})
+check("  ...a number as text, and clean false left out", requests[-1]["args"] == {"recipe": "chowder", "servings": "6",
+                                                                                 "via": "ha"})
 status, body = request("POST", "/v1/rename_on_list", {"list": "christmas", "item": "x"})
 check("an argument an operation doesn't take is refused", body["ok"] is False and "doesn't take item" in body["say"])
 

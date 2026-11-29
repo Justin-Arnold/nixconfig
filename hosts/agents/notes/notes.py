@@ -34,15 +34,17 @@ Every file is written to a dot-named temporary file and renamed into place,
 so Sync never uploads half a note.
 
 Justin's lists (shopping, gift ideas) are notes too, changed only through
-the list operations; see "Lists" below. NOTES_LIST_CALLERS names the callers
-that may use those and nothing else: the lists gateway, Home Assistant's way
-in.
+the list operations; see "Lists" below. His recipes are notes tagged recipe,
+which the recipe operations read, print, add to a list and note changes on;
+see "Recipes". NOTES_LIST_CALLERS names the callers that may use those and
+nothing else: the lists gateway, Home Assistant's way in.
 
 Environment: VAULT, STATE_DIR (status.json), NOTES_AGENTS (uid=name,...),
 NOTES_LIST_CALLERS (uid=name,...), NOTES_PATTERNS (the Jev server),
 WATCH_SECONDS (10), WRITES_PER_HOUR (120), MAX_NOTE_BYTES (262144),
 NOTES_LISTS_DIR (02. Areas/Lists), NOTES_LIST_ARCHIVE (07. Archive/Lists),
-LIST_SWEEP_MINUTES (10), and NOTES_LISTEN, a socket path to bind, only when systemd doesn't pass a socket
+LIST_SWEEP_MINUTES (10), NOTES_PRINT_SOCKET (the recipe print service's socket;
+printing is off without it), PRINTS_PER_HOUR (20), and NOTES_LISTEN, a socket path to bind, only when systemd doesn't pass a socket
 (LISTEN_FDS).
 """
 import collections
@@ -921,7 +923,7 @@ LISTS_HUB = f"{LISTS_DIR}/Lists.md"
 LIST_ARCHIVE = os.environ.get("NOTES_LIST_ARCHIVE", "07. Archive/Lists").strip().strip("/")
 LIST_SWEEP_MINUTES = float(os.environ.get("LIST_SWEEP_MINUTES", "10"))
 LIST_OPS = ("lists", "read_list", "add_to_list", "tick_off_list", "create_list", "rename_on_list", "move_on_list",
-            "archive_list", "find_recipe")
+            "archive_list", "find_recipe", "add_recipe_to_list")
 LIST_ONLY = set()  # callers that may use the list operations and nothing else (NOTES_LIST_CALLERS)
 SWEEP_AUTHOR = ("Lists sweep", "sweep@lists.invalid")
 MAX_ITEM = 200
@@ -976,6 +978,8 @@ def words(text):
     t = unicodedata.normalize("NFKD", str(text).casefold())
     t = "".join(c for c in t if not unicodedata.combining(c))
     t = re.sub(r"['’]s\b", "", t)
+    # What's in a paren at the end is a note on the item ("Thick cut bacon (2 lb)" is thick cut bacon).
+    t = re.sub(r"(?<=\S)\s*\([^()]*\)\s*$", "", t)
     raw = re.findall(r"\d+(?:[.,]\d+)?%|[^\W_]+", t)
     while len(raw) > 1 and (raw[0] in FILLER or re.fullmatch(r"\d+(?:[.,]\d+)?|\d+x|x\d+", raw[0])):
         raw.pop(0)
@@ -2069,15 +2073,16 @@ def recipes():
         lines = m["text"].split("\n")
         _, start = frontmatter(m["text"])
         if book:
-            out += book_recipes(p, lines, start)
+            out += [{**r, "book": m["title"]} for r in book_recipes(p, lines, start)]
         else:
-            out.append({"title": m["title"], "path": p, "ingredients": recipe_block(lines, start, len(lines))})
+            out.append({"title": m["title"], "path": p, "ingredients": recipe_block(lines, start, len(lines)),
+                        "book": None})
     return out
 
 
-def find_recipe(agent, query="", via=""):
-    list_via(agent, via)
-    raw = " ".join(text_arg(query, "query", 300).split())
+def recipe_matches(raw):
+    """(score, recipe) for each recipe whose title is like raw, best first: 3 the same, 2 one in the other, 1 a
+    word shared. Refused when raw names nothing but filler ("the recipe")."""
     want = [w for w in words(raw) if w[0] not in RECIPE_STOP]
     if not want:
         raise Refused("Which recipe?")
@@ -2089,13 +2094,837 @@ def find_recipe(agent, query="", via=""):
         if score:
             found.append((score, r))
     found.sort(key=lambda f: (-f[0], f[1]["title"].lower()))
-    shown = [{"title": r["title"], "path": r["path"], "match": ("exact", "close", "related")[3 - score],
-              "ingredients": [redact(x)[0] for x in r["ingredients"]]} for score, r in found[:3]]
+    return found
+
+
+def find_recipe(agent, query="", via=""):
+    list_via(agent, via)
+    raw = " ".join(text_arg(query, "query", 300).split())
+    found = recipe_matches(raw)
+    shown = []
+    for score, r in found[:3]:
+        rec = load_recipe(r)
+        shown.append({"title": r["title"], "path": r["path"], "match": ("exact", "close", "related")[3 - score],
+                      "ingredients": [redact(x)[0] for x in r["ingredients"]],
+                      "servings": rec["servings"],
+                      "amounts": [{"name": redact(i["name"])[0], "amount": redact(i["amount"])[0]}
+                                  for i in rec["ingredients"]],
+                      "trying": [redact(c["text"])[0] for c in open_tries(rec)]})
     if shown:
         message = f"Found {spoken_join(r['title'] for r in shown)} in your recipes."
     else:
         message = f"There's no recipe for {raw} in your notes."
     return {"query": raw, "recipes": shown, "message": message}
+
+
+# A recipe's own note is written the way the vault's Cooking note says:
+#
+#   servings: 4                    in the front matter: what it makes
+#   ## Ingredients                 `- name - amount`, `- name (amount)` or `- 1 lb cod`
+#   ## Prep                        the bowls: a name, with what goes in it indented under it
+#   ## Steps                       numbered or bulleted
+#   ## Changes                     `- try <date>: ...`, then `kept` or `dropped` once it's been cooked
+#
+# A change is only ever a try. note_recipe_change writes one; once Justin has
+# cooked it, settle_recipe_change marks it kept (putting an amount or an
+# addition into Ingredients) or dropped. The recipe itself changes no other
+# way here, so what isn't tried yet never reaches a print made clean, or his
+# site. Shopping and his own prints use the recipe with its open tries in.
+# These write only to a note tagged recipe, and only to its Ingredients lines
+# and Changes section; a recipe in a recipe book is read, never written.
+
+SECTION_WORDS = {"ingredients": {"ingredient", "ingredients"}, "prep": {"prep", "preparation", "mise"},
+                 "steps": {"step", "steps", "cook", "cooking", "method", "directions", "instructions"},
+                 "changes": {"change", "changes", "tweaks"}, "notes": {"note", "notes"}}
+VULGAR = {"½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4, "⅛": 1 / 8, "⅜": 3 / 8, "⅝": 5 / 8,
+          "⅞": 7 / 8, "⅕": 1 / 5, "⅖": 2 / 5, "⅗": 3 / 5, "⅘": 4 / 5, "⅙": 1 / 6, "⅚": 5 / 6}
+_V = "".join(VULGAR)
+NUM = rf"(?:\d+\s+\d+/\d+|\d+\s*[{_V}]|\d+/\d+|\d*\.\d+|\d+|[{_V}])"
+QTY = re.compile(rf"\s*({NUM})(?:\s*(?:-|–|—|to)\s*({NUM}))?")
+# word -> (canonical, kind). Kinds round differently when scaled.
+UNIT_FORMS = [("tsp", "tsps", "tsp", "volume"), ("teaspoon", "teaspoons", "tsp", "volume"),
+              ("tbsp", "tbsps", "tbsp", "volume"), ("tbs", "tbs", "tbsp", "volume"), ("tbl", "tbl", "tbsp", "volume"),
+              ("tablespoon", "tablespoons", "tbsp", "volume"), ("cup", "cups", "cup", "volume"),
+              ("ml", "ml", "ml", "metric"), ("l", "l", "l", "metric"), ("liter", "liters", "l", "metric"),
+              ("litre", "litres", "l", "metric"), ("pint", "pints", "pint", "volume"),
+              ("quart", "quarts", "quart", "volume"), ("qt", "qt", "quart", "volume"),
+              ("gallon", "gallons", "gallon", "volume"),
+              ("lb", "lbs", "lb", "weight"), ("pound", "pounds", "lb", "weight"), ("oz", "oz", "oz", "weight"),
+              ("ounce", "ounces", "oz", "weight"), ("g", "g", "g", "metric"), ("gram", "grams", "g", "metric"),
+              ("kg", "kg", "kg", "weight"), ("kilogram", "kilograms", "kg", "weight")] + \
+             [(s, p, s, "count") for s, p in (
+                 ("can", "cans"), ("jar", "jars"), ("clove", "cloves"), ("spoonful", "spoonfuls"),
+                 ("pinch", "pinches"), ("dash", "dashes"), ("bunch", "bunches"), ("package", "packages"),
+                 ("pkg", "pkgs"), ("packet", "packets"), ("slice", "slices"), ("stick", "sticks"),
+                 ("head", "heads"), ("sprig", "sprigs"), ("handful", "handfuls"), ("bag", "bags"), ("box", "boxes"),
+                 ("bottle", "bottles"), ("piece", "pieces"), ("stalk", "stalks"), ("block", "blocks"),
+                 ("splash", "splashes"))]
+ABBREVIATIONS = {"tsp", "tsps", "tbsp", "tbsps", "tbs", "tbl", "ml", "l", "qt", "oz", "g", "kg", "lb", "lbs", "pkg",
+                 "pkgs"}
+UNITS = {}
+for _s, _p, _c, _k in UNIT_FORMS:
+    UNITS.setdefault(_s, (_c, _k, _s, _p))
+    UNITS.setdefault(_p, (_c, _k, _s, _p))
+SPOKEN_UNITS = {"tsp": ("teaspoon", "teaspoons"), "tbsp": ("tablespoon", "tablespoons"), "lb": ("pound", "pounds"),
+                "oz": ("ounce", "ounces"), "g": ("gram", "grams"), "kg": ("kilogram", "kilograms"),
+                "ml": ("milliliter", "milliliters"), "l": ("liter", "liters"), "quart": ("quart", "quarts")}
+SPOKEN_FRACTIONS = {"½": "a half", "⅓": "a third", "⅔": "two thirds", "¼": "a quarter", "¾": "three quarters",
+                    "⅛": "an eighth", "⅜": "three eighths", "⅝": "five eighths", "⅞": "seven eighths"}
+EIGHTHS = [0, 1 / 8, 1 / 4, 1 / 3, 3 / 8, 1 / 2, 5 / 8, 2 / 3, 3 / 4, 7 / 8, 1]
+# Said instead of an amount, in a paren: "salt (to taste)".
+AMOUNT_WORDS = {"to", "a", "an", "some", "pinch", "dash", "handful", "splash", "lots"}
+# What a recipe's ingredients are added to a list without (the answer says which were left off).
+STAPLES = ["salt", "pepper", "black pepper", "salt and pepper", "kosher salt", "sea salt", "water", "ice", "oil",
+           "olive oil", "vegetable oil", "canola oil", "neutral oil", "cooking oil", "cooking spray"]
+SCALE_WORDS = {"double": 2, "doubled": 2, "twice": 2, "triple": 3, "tripled": 3, "half": 0.5, "halved": 0.5,
+               "halve": 0.5, "quadruple": 4}
+ALL_WORDS = {"all", "both", "everything", "all of them", "every one", "them all"}
+CHANGE_LINE = re.compile(r"^(try|kept|dropped)\s+(\d{4}-\d{2}-\d{2})\s*:\s*(.*)$", re.I)
+ITEM_PREFIX = re.compile(r"^([-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
+RECIPE_OPS = ("note_recipe_change", "settle_recipe_change", "print_recipe")
+PRINT_SOCKET = os.environ.get("NOTES_PRINT_SOCKET", "")
+PRINTS_PER_HOUR = int(os.environ.get("PRINTS_PER_HOUR", "20"))
+PRINTS = collections.deque()
+MAX_CHANGE = 300
+
+
+def number(text):
+    """The value of a number as written in a recipe (2, 1.5, 1/2, 1 1/2, 1½, ½), or None."""
+    s = " ".join(str(text).split())
+    if m := re.fullmatch(r"(\d+) (\d+)/(\d+)", s):
+        return int(m.group(1)) + int(m.group(2)) / int(m.group(3)) if int(m.group(3)) else None
+    if m := re.fullmatch(rf"(\d+) ?([{_V}])", s):
+        return int(m.group(1)) + VULGAR[m.group(2)]
+    if m := re.fullmatch(r"(\d+)/(\d+)", s):
+        return int(m.group(1)) / int(m.group(2)) if int(m.group(2)) else None
+    if s in VULGAR:
+        return VULGAR[s]
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_amount(text):
+    """An amount that starts with a number, as {lo, hi, unit (as written), canonical, kind, rest, end}: end is
+    where its number and unit stop in text. None when it doesn't start with one ("to taste")."""
+    m = QTY.match(text)
+    if not m or number(m.group(1)) is None:
+        return None
+    lo, hi = number(m.group(1)), number(m.group(2)) if m.group(2) else None
+    end = m.end()
+    unit = canonical = ""
+    kind = "count"
+    u = re.match(r"\s*([A-Za-z]+)\.?(?![A-Za-z])", text[end:])
+    if u and u.group(1).lower() in UNITS:
+        unit = u.group(1)
+        canonical, kind = UNITS[unit.lower()][:2]
+        end += u.end()
+    return {"lo": lo, "hi": hi, "unit": unit, "canonical": canonical, "kind": kind,
+            "rest": text[end:].strip(), "end": end}
+
+
+def fraction(q, kind):
+    """A quantity written for a cook: eighths and thirds for spoons and cups, halves for counts, one decimal for
+    weights and whole grams."""
+    if kind == "metric":
+        return f"{q:.1f}".rstrip("0").rstrip(".") if q < 10 else str(round(q))
+    if kind == "weight":
+        return f"{q:.1f}".rstrip("0").rstrip(".") if q < 100 else str(round(q))
+    whole = int(q)
+    part = q - whole
+    if kind == "count":
+        part = int(part * 2 + 0.5) / 2
+        if whole == 0 and part == 0:
+            part = 0.5
+    else:
+        part = min(EIGHTHS, key=lambda e: abs(e - part))
+        if whole == 0 and part == 0:
+            part = 1 / 8
+    if part == 1:
+        whole, part = whole + 1, 0
+    glyph = next((g for g, v in VULGAR.items() if abs(v - part) < 1e-9), "") if part else ""
+    return (str(whole) if whole else "") + glyph if (whole or glyph) else "0"
+
+
+def unit_for(a, qty):
+    """The unit word for qty: as it was written, singular or plural to fit (an abbreviation as it was)."""
+    if not a["unit"]:
+        return ""
+    _, _, singular, plural = UNITS[a["unit"].lower()]
+    if singular == plural or a["unit"].lower() in ABBREVIATIONS:
+        return a["unit"]
+    word = plural if qty > 1 else singular
+    return word.capitalize() if a["unit"][:1].isupper() else word
+
+
+def scale_amount(text, factor):
+    """An amount times factor, for a cook to read: "2 tbsp" times 1.5 is "3 tbsp", 3 tsp becomes 1 tbsp and 4
+    tbsp ¼ cup. An amount without a number ("to taste") stays as it is, and so does any amount at factor 1."""
+    a = parse_amount(text) if text else None
+    if not a or abs(factor - 1) < 1e-9:
+        return text
+    lo, hi = a["lo"] * factor, (a["hi"] * factor if a["hi"] is not None else None)
+    canonical, unit = a["canonical"], None
+    if canonical == "tsp" and hi is None and lo >= 3 and abs(lo / 1.5 - round(lo / 1.5)) < 1e-6:
+        lo, canonical, unit = lo / 3, "tbsp", "tbsp"
+    if canonical == "tbsp" and hi is None and lo >= 4 and abs(lo / 4 - round(lo / 4)) < 1e-6:
+        lo, unit = lo / 16, ("cups" if lo / 16 > 1 else "cup")
+    qty = fraction(lo, a["kind"]) + (f"-{fraction(hi, a['kind'])}" if hi is not None else "")
+    word = unit or unit_for(a, hi if hi is not None else lo)
+    out = qty + ("" if not word else " " + word)
+    rest = a["rest"]
+    # "4+" and "1 can, drained" keep their punctuation against the number.
+    return out + rest if rest[:1] in ("+", ",", ";", ")") else " ".join(x for x in (out, rest) if x)
+
+
+def spoken_amount(text):
+    """An amount as it's said: "1½ tbsp" is "1 and a half tablespoons"."""
+    a = parse_amount(text) if text else None
+    if not a:
+        return text
+    qty = text[:QTY.match(text).end()].strip()
+    big = (a["hi"] if a["hi"] is not None else a["lo"]) > 1
+    word = a["unit"]
+    if a["canonical"] in SPOKEN_UNITS and a["unit"].lower() in (a["canonical"], a["canonical"] + "s", "tbs", "tbl", "qt"):
+        word = SPOKEN_UNITS[a["canonical"]][1 if big else 0]
+
+    def said(q):
+        q = q.strip()
+        m = re.fullmatch(rf"(\d*)\s*([{_V}])", q)
+        if m and m.group(2) in SPOKEN_FRACTIONS:
+            return f"{m.group(1)} and {SPOKEN_FRACTIONS[m.group(2)]}" if m.group(1) else SPOKEN_FRACTIONS[m.group(2)]
+        m = re.fullmatch(r"(?:(\d+) )?(\d+)/(\d+)", q)
+        if m:
+            glyph = next((g for g, v in VULGAR.items() if abs(v - int(m.group(2)) / int(m.group(3))) < 1e-9), None)
+            if glyph in SPOKEN_FRACTIONS:
+                return f"{m.group(1)} and {SPOKEN_FRACTIONS[glyph]}" if m.group(1) else SPOKEN_FRACTIONS[glyph]
+        return q
+    parts = re.split(r"\s*(?:-|–|—|\bto\b)\s*", qty) if a["hi"] is not None else [qty]
+    out = " to ".join(said(p) for p in parts)
+    if a["hi"] is None and a["lo"] < 1 and word and re.match(r"(?:a|an|two|three|five|seven) ", out):
+        out = "half a" if out == "a half" else f"{out} of a"
+    return " ".join(x for x in (out, word, a["rest"]) if x)
+
+
+def section_of(text):
+    """Which of a recipe's sections a heading starts, or None."""
+    first = re.findall(r"[a-z]+", text.lower())[:1]
+    return next((k for k, ws in SECTION_WORDS.items() if first and first[0] in ws), None)
+
+
+def ingredient_of(text):
+    """{name, amount, style, sep} of an ingredient as written: "onion - 2 large", "onion (2 large)", "2 cans
+    beans", or just "salt"."""
+    text = " ".join(text.split())
+    for sep in (" - ", " – ", " — "):
+        if sep in text:
+            name, amount = (x.strip() for x in text.split(sep, 1))
+            if not (parse_amount(name) and not parse_amount(amount)):
+                return {"name": name, "amount": amount, "style": "dash", "sep": sep}
+    m = re.fullmatch(r"(.+?)\s*\(([^()]*)\)", text)
+    if m and (parse_amount(m.group(2)) or (m.group(2).split() or [""])[0].lower() in AMOUNT_WORDS):
+        return {"name": m.group(1).strip(), "amount": m.group(2).strip(), "style": "paren", "sep": ""}
+    a = parse_amount(text)
+    if a and a["rest"]:
+        return {"name": a["rest"], "amount": text[:a["end"]].strip(), "style": "first", "sep": ""}
+    return {"name": text, "amount": "", "style": "dash", "sep": " - "}
+
+
+def ingredient_text(i):
+    """An ingredient written back in its own style."""
+    if not i["amount"]:
+        return i["name"]
+    if i["style"] == "paren":
+        return f"{i['name']} ({i['amount']})"
+    if i["style"] == "first":
+        return f"{i['amount']} {i['name']}"
+    return f"{i['name']}{i.get('sep') or ' - '}{i['amount']}"
+
+
+def split_why(text):
+    """("3 tbsp", "Needs more basil.") from "3 tbsp. Needs more basil.": what's written, and the reason after it."""
+    m = re.match(r"^(.*?)(?:[.;](?:\s+(.*))?)?$", text.strip(), re.S)
+    return m.group(1).strip(), (m.group(2) or "").strip()
+
+
+def change_of(status, date, text, line=None):
+    """A Changes line, parsed: an amount (ingredient old → new), an addition (add name - amount) or text."""
+    out = {"status": status, "date": date, "text": text, "line": line, "kind": "text", "ingredient": "",
+           "old": "", "new": "", "why": ""}
+    arrow = re.search(r"\s*(?:→|->)\s*", text)
+    if arrow:
+        m = re.match(rf"^(.*?\S)\s+({NUM}.*)$", text[:arrow.start()])
+        new, why = split_why(text[arrow.end():])
+        if m and parse_amount(new):
+            return {**out, "kind": "amount", "ingredient": m.group(1), "old": m.group(2).strip(), "new": new,
+                    "why": why}
+    m = re.match(r"^add\s+(.+)$", text, re.I)
+    if m:
+        name, _, rest = m.group(1).partition(" - ")
+        name, why = (name, "") if rest else split_why(name)
+        new, why2 = split_why(rest) if rest else ("", "")
+        return {**out, "kind": "add", "ingredient": name.strip(), "new": new, "why": why or why2}
+    return out
+
+
+def recipe_sections(lines, start):
+    """name -> (first line, end) for each of a recipe's sections, from its headings (## Ingredients). A heading
+    under one (### Sauce) is part of it."""
+    out, fenced, current = {}, False, None
+    for i in range(start, len(lines)):
+        if FENCE.match(lines[i]):
+            fenced = not fenced
+            continue
+        h = None if fenced else HEADING.match(lines[i])
+        if not h:
+            continue
+        level = len(h.group(1))
+        if current and level <= current[1]:
+            out[current[0]] = (out[current[0]][0], i)
+            current = None
+        if current is None:
+            name = section_of(h.group(2))
+            if name and name not in out:
+                out[name] = (i + 1, len(lines))
+                current = (name, level)
+    return out
+
+
+def top_items(lines, begin, end):
+    """The top-level list items between begin and end, as (line, text, [the indented items under it])."""
+    out = []
+    for i in range(begin, end):
+        line = lines[i]
+        if not line.strip() or HEADING.match(line):
+            continue
+        m = ITEM_PREFIX.match(line.lstrip())
+        if not line[:1].isspace():
+            if m:
+                out.append((i, line[m.end():].strip(), []))
+            else:
+                out.append((i, line.strip(), None))
+        elif out and m and out[-1][2] is not None:
+            out[-1][2].append(line.lstrip()[m.end():].strip())
+    return out
+
+
+def servings_of(fields):
+    for key in ("servings", "serves", "yield"):
+        m = re.search(r"\d+(?:\.\d+)?", str(fields.get(key, "")))
+        if m and float(m.group()) > 0:
+            return float(m.group()) if "." in m.group() else int(m.group())
+    return None
+
+
+def parse_recipe(text):
+    """A recipe note, parsed: servings, time, ingredients (each with its line), prep groups, steps, changes and
+    notes. Ingredients with no Ingredients heading are the note's first list."""
+    lines = text.split("\n")
+    fields, start = frontmatter(text)
+    rec = {"servings": servings_of(fields), "time": str(fields.get("time", "")).strip(), "lines": lines,
+           "ingredients": [], "prep": [], "steps": [], "changes": [], "notes": [], "sections": {}}
+    parts = recipe_sections(lines, start)
+    rec["sections"] = parts
+    if "ingredients" in parts:
+        group = None
+        begin, end = parts["ingredients"]
+        for i in range(begin, end):
+            h = HEADING.match(lines[i])
+            if h:
+                group = h.group(2).strip()
+                continue
+            m = LIST_ITEM.match(lines[i]) if lines[i].strip() and not lines[i][:1].isspace() else None
+            if m and m.group(2):
+                rec["ingredients"].append({**ingredient_of(m.group(2)), "line": i, "group": group})
+    else:
+        first = recipe_block(lines, start, len(lines))
+        rec["ingredients"] = [{**ingredient_of(t), "line": None, "group": None} for t in first]
+    if "prep" in parts:
+        for _, text, under in top_items(lines, *parts["prep"]):
+            rec["prep"].append({"name": text, "items": under} if under else {"name": None, "items": [text]})
+    if "steps" in parts:
+        rec["steps"] = [{"text": text, "sub": under or []} for _, text, under in top_items(lines, *parts["steps"])]
+    if "changes" in parts:
+        for i, text, _ in top_items(lines, *parts["changes"]):
+            m = CHANGE_LINE.match(text)
+            if m:
+                rec["changes"].append(change_of(m.group(1).lower(), m.group(2), m.group(3).strip(), i))
+            else:
+                rec["changes"].append({**change_of("note", "", text, i)})
+    if "notes" in parts:
+        rec["notes"] = [text for _, text, _ in top_items(lines, *parts["notes"])]
+    return rec
+
+
+def load_recipe(r):
+    """A found recipe, parsed: its own note in full, or a recipe book's recipe's ingredients."""
+    if r.get("book"):
+        return {"servings": None, "time": "", "lines": None, "sections": {}, "prep": [], "steps": [],
+                "changes": [], "notes": [],
+                "ingredients": [{**ingredient_of(t), "line": None, "group": None} for t in r["ingredients"]]}
+    return parse_recipe(INDEX.meta(r["path"])["text"])
+
+
+def open_tries(rec):
+    return [c for c in rec["changes"] if c["status"] == "try"]
+
+
+def match_ingredients(ingredients, spoken):
+    """The ingredients spoken names: the same name, else the ones whose names it's part of (basil for jarred thai
+    basil)."""
+    want = words(spoken)
+    exact = [i for i in ingredients if same(want, words(i["name"]))]
+    return exact or [i for i in ingredients if overlaps(want, words(i["name"]))]
+
+
+def with_tries(rec):
+    """The ingredients with the open tries in (an amount marked with was, an addition with added), and the
+    tries."""
+    ingredients = [dict(i) for i in rec["ingredients"]]
+    for c in open_tries(rec):
+        if c["kind"] == "amount":
+            hits = match_ingredients(ingredients, c["ingredient"])
+            if len(hits) == 1:
+                hits[0]["was"] = hits[0]["amount"]
+                hits[0]["amount"] = c["new"]
+        elif c["kind"] == "add":
+            # After the last of the main ingredients, the ones under no subheading, as a kept one would go.
+            at = max((n + 1 for n, i in enumerate(ingredients) if i["group"] is None), default=len(ingredients))
+            ingredients.insert(at, {"name": c["ingredient"], "amount": c["new"], "style": "dash", "sep": " - ",
+                                    "line": None, "group": None, "added": True})
+    return ingredients
+
+
+def recipe_named(name, write=False):
+    """The one recipe name means; Refused with a question when it's several, and when there's none. To change
+    one (write), it has to be a note of its own."""
+    raw = " ".join(text_arg(name, "recipe", 300).split())
+    found = recipe_matches(raw)
+    if not found:
+        raise Refused(f"There's no recipe for {raw} in your notes.")
+    best = [r for score, r in found if score == found[0][0]]
+    if len(best) > 1:
+        raise Refused(f"Which recipe: {spoken_or(r['title'] for r in best[:4])}?")
+    r = best[0]
+    if write and r["book"]:
+        raise Refused(f"{r['title']} is in {r['book']}. It needs a note of its own before I can change it.")
+    return r
+
+
+def scale_arg(rec, title, servings, scale):
+    """(factor, how it's said, a note to add) for servings or scale, either one given or neither. A recipe that
+    doesn't say what it makes can be doubled but not made for six; then it's as written, and the note says so."""
+    servings = str(servings if servings is not None else "").strip()
+    scale = str(scale if scale is not None else "").strip().lower()
+    if servings and scale:
+        raise Refused("give servings or scale, not both")
+    if scale:
+        factor = SCALE_WORDS.get(scale)
+        if factor is None:
+            factor = number(scale.rstrip("x").strip())
+        if factor is None or not 0.1 <= factor <= 20:
+            raise Refused("scale is how many times the recipe, like 2 or 0.5")
+        said = {2: "doubled", 3: "tripled", 0.5: "halved"}.get(factor, f"times {fraction(factor, 'count')}")
+        return factor, said, ""
+    if servings:
+        n = number(servings)
+        if n is None or not 0 < n <= 100:
+            raise Refused("servings is how many it should make, like 6")
+        n = int(n) if n == int(n) else n
+        if not rec["servings"]:
+            return 1, "", f" {title} doesn't say how many it serves, so it's as written."
+        if n == rec["servings"]:
+            return 1, f"for {n}", ""
+        return n / rec["servings"], f"for {n}", ""
+    return 1, "", ""
+
+
+def try_label(c):
+    """What a try is about, said: "the thai basil", or its first few words."""
+    if c["kind"] in ("amount", "add") and c["ingredient"]:
+        return f"the {c['ingredient'].lower()}"
+    text = c["text"].rstrip(".")
+    text = text[:1].lower() + text[1:] if text[1:2].islower() else text
+    return text if len(text) <= 40 else text[:40].rsplit(" ", 1)[0] + "..."
+
+
+def try_said(c):
+    """A try as it's said back: "thai basil, 3 tablespoons instead of 2"."""
+    if c["kind"] == "amount":
+        old, new = parse_amount(c["old"]), parse_amount(c["new"])
+        if old and new and old["unit"].lower() == new["unit"].lower() and old["rest"] == new["rest"]:
+            was = spoken_amount(c["old"][:QTY.match(c["old"]).end()].strip())
+        else:
+            was = spoken_amount(c["old"])
+        return f"{c['ingredient']}, {spoken_amount(c['new'])} instead of {was}"
+    if c["kind"] == "add":
+        return f"add {c['ingredient']}" + (f", {spoken_amount(c['new'])}" if c["new"] else "")
+    text = c["text"].rstrip(".")
+    return text[:1].lower() + text[1:] if text[1:2].islower() else text
+
+
+def recipe_trailers(title, via, tool, agent, changes):
+    out = [f"Recipe: {title}"] + [f"Change: {redact(c)[0]}" for c in changes] + [f"Via: {via}", f"Tool: {tool}"]
+    if agent not in LIST_ONLY:
+        out.append(f"Agent: {agent}")
+    return "\n".join(out)
+
+
+def put_change(lines, rec, line, replace=None):
+    """Writes a Changes line: in place of the line at replace, else at the end of Changes, which is made at the
+    end of the note when there's none."""
+    if replace is not None:
+        lines[replace] = line
+        return
+    if "changes" in rec["sections"]:
+        begin, end = rec["sections"]["changes"]
+        items = top_items(lines, begin, end)
+        if items:
+            at = item_end(lines, items[-1][0])
+            lines[at:at] = [line]
+        else:
+            lines[begin:end] = ["", line] + ([""] if end < len(lines) else [])
+        return
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines += ["", "## Changes", "", line]
+
+
+def amount_arg(value, current):
+    """A new amount from what was said: one with a number and unit, a bare number (in the current unit), or more,
+    less, double or half of the current one."""
+    said = " ".join(str(value).split()).strip()
+    word = said.lower().rstrip(".")
+    a = parse_amount(current) if current else None
+    factor = {"more": 1.5, "a lot more": 2, "less": 0.75, "a lot less": 0.5, "double": 2, "twice": 2,
+              "half": 0.5, "halve": 0.5, "triple": 3}.get(word)
+    if factor:
+        if not a:
+            raise Refused(f"How much, exactly? It's {current or 'not measured'} now.")
+        return scale_amount(current, factor)
+    new = parse_amount(said)
+    if not new:
+        if said.split()[0].lower() in AMOUNT_WORDS:
+            return said
+        raise Refused(f"{said!r} isn't an amount; give one like 3 tbsp, or more or less")
+    if not new["unit"] and not new["rest"] and a and (a["unit"] or a["rest"]):
+        return " ".join(x for x in (said, a["unit"], a["rest"]) if x)
+    return said
+
+
+def more_or_less(rec, change):
+    """(ingredient, "more" or "less") when change asks for more or less of one ingredient ("needs more basil
+    flavor"), and that ingredient has an amount to change; else None."""
+    m = re.search(r"\b(more|less|extra|fewer)\b\s+(?:of\s+)?(?:the\s+)?(.+)", change, re.I)
+    if not m:
+        return None
+    found = []
+    for _, w in words(m.group(2))[:4]:
+        if w in SMALL_WORDS or w in FILLER:
+            continue
+        for hit in match_ingredients(rec["ingredients"], w):
+            if hit not in found:
+                found.append(hit)
+    if len(found) != 1 or not parse_amount(found[0]["amount"]):
+        return None
+    return found[0]["name"], "less" if m.group(1).lower() in ("less", "fewer") else "more"
+
+
+def note_recipe_change(agent, recipe="", change="", ingredient="", amount="", message="", via=""):
+    via = list_via(agent, via)
+    r = recipe_named(recipe, write=True)
+    change = " ".join(text_arg(change, "change", 1000, empty=True).split())
+    ingredient = " ".join(text_arg(ingredient, "ingredient", 200, empty=True).split())
+    amount = " ".join(text_arg(str(amount) if isinstance(amount, (int, float)) and not isinstance(amount, bool)
+                               else amount, "amount", 100, empty=True).split())
+    message = optional_message(message)
+    if len(change) > MAX_CHANGE:
+        raise Refused(f"change is at most {MAX_CHANGE} characters")
+    if not change and not ingredient:
+        raise Refused("What should change next time?")
+    refuse_secrets(" ".join((change, ingredient, amount)), "change")
+    p, title = r["path"], r["title"]
+    rec = parse_recipe(read_text(p))
+    lines = rec["lines"]
+    why = sentence(change.rstrip(".")) + "." if change else ""
+    replace = None
+    if not ingredient and change and (inferred := more_or_less(rec, change)):
+        ingredient, amount = inferred
+    elif ingredient and not amount and (said := re.search(r"\b(more|less|extra|fewer)\b", change, re.I)):
+        amount = "less" if said.group(1).lower() in ("less", "fewer") else "more"
+    if ingredient:
+        hits = match_ingredients(rec["ingredients"], ingredient)
+        if len(hits) > 1:
+            raise Refused(f"Which one: {spoken_or(h['name'] for h in hits)}?")
+        if hits:
+            hit = hits[0]
+            if not amount:
+                raise Refused(f"How much {hit['name']} next time? It's {spoken_amount(hit['amount']) or 'not measured'}"
+                              " now.")
+            new = amount_arg(amount, hit["amount"])
+            body = f"{hit['name']} {hit['amount'] or 'none'} → {new}"
+            c = change_of("try", "", body)
+            if c["kind"] != "amount" or not hit["amount"]:
+                c = {**c, "kind": "amount", "ingredient": hit["name"], "old": hit["amount"] or "none", "new": new}
+            same_try = [t for t in open_tries(rec) if t["kind"] == "amount"
+                        and match_ingredients([hit], t["ingredient"])]
+            replace = same_try[-1]["line"] if same_try else None
+        else:
+            new = amount_arg(amount, "") if amount else ""
+            body = f"add {ingredient}" + (f" - {new}" if new else "")
+            c = change_of("try", "", body)
+            c["ingredient"], c["new"] = ingredient, new
+        line = f"- try {datetime.date.today().isoformat()}: {body}" + (f". {why}" if why else "")
+    else:
+        body = why
+        c = change_of("try", "", body)
+        line = f"- try {datetime.date.today().isoformat()}: {body}"
+    put_change(lines, rec, line, replace)
+    count_write(agent)
+    said = try_said(c)
+    subject = message or f"Try on {title}: {redact(body)[0]}"[:MAX_MESSAGE]
+    commit_id = save_list(agent, p, lines, subject, recipe_trailers(
+        title, via, "note_recipe_change", agent, [line[2:]]))
+    out = {"recipe": title, "path": p, "change": line[2:], "status": "replaced" if replace is not None else "added",
+           "message": (f"Changed what's next on {title}: {said}." if replace is not None else
+                       f"Next time on {title}: {said}.")}
+    if commit_id:
+        out["commit"] = commit_id
+    return out
+
+
+def tries_meant(tries, spoken):
+    """The open tries spoken is about: all of them, the one whose ingredient or words it names, or the ones it
+    could be."""
+    if spoken.lower().strip(" .") in ALL_WORDS:
+        return tries
+    want = [w for w in words(spoken) if w[1] not in SMALL_WORDS and w[1] not in {"change", "try", "one", "the"}]
+    if not want:
+        return tries
+    named = [c for c in tries if c["ingredient"] and overlaps(want, words(c["ingredient"]))]
+    if named:
+        return named
+    scored = [(sum(any(alike(w, h) for h in words(c["text"])) for w in want), c) for c in tries]
+    top = max((s for s, _ in scored), default=0)
+    return [c for s, c in scored if s and s == top]
+
+
+def settle_recipe_change(agent, recipe="", verdict="", change="", message="", via=""):
+    via = list_via(agent, via)
+    r = recipe_named(recipe, write=True)
+    verdict = text_arg(verdict, "verdict", 40).strip().lower()
+    verdict = {"keep": "kept", "kept": "kept", "worked": "kept", "yes": "kept", "drop": "dropped",
+               "dropped": "dropped", "no": "dropped"}.get(verdict)
+    if not verdict:
+        raise Refused("verdict is kept or dropped")
+    change = " ".join(text_arg(change, "change", 300, empty=True).split())
+    message = optional_message(message)
+    p, title = r["path"], r["title"]
+    rec = parse_recipe(read_text(p))
+    lines = rec["lines"]
+    tries = open_tries(rec)
+    if not tries:
+        raise Refused(f"There's nothing being tried on {title}.")
+    chosen = tries_meant(tries, change) if change else tries
+    if not chosen or (len(chosen) > 1 and change.lower().strip(" .") not in ALL_WORDS):
+        raise Refused(f"Which change on {title}: {spoken_or(try_label(c) for c in chosen or tries)}?")
+    today = datetime.date.today().isoformat()
+    said, by_hand, missing, trailers, additions = [], [], [], [], []
+    # The Changes lines first, then amounts in place, then additions, which move the lines below them.
+    for c in chosen:
+        lines[c["line"]] = re.sub(r"\btry\s+\d{4}-\d{2}-\d{2}", f"{verdict} {today}", lines[c["line"]], count=1,
+                                  flags=re.I)
+        trailers.append(f"{verdict} {c['text']}")
+    for c in chosen:
+        if verdict == "dropped":
+            said.append(try_label(c))
+        elif c["kind"] == "amount":
+            hits = [i for i in match_ingredients(rec["ingredients"], c["ingredient"]) if i["line"] is not None]
+            if len(hits) == 1:
+                i = hits[0]
+                m = ITEM_PREFIX.match(lines[i["line"]])
+                lines[i["line"]] = (lines[i["line"]][:m.end()] if m else "- ") + ingredient_text({**i, "amount": c["new"]})
+                said.append(f"{i['name']} is {spoken_amount(c['new'])}")
+            else:
+                missing.append(c["ingredient"])
+        elif c["kind"] == "add":
+            additions.append(c)
+        else:
+            by_hand.append(try_label(c))
+    listed = [i for i in rec["ingredients"] if i["line"] is not None]
+    style = collections.Counter(i["style"] for i in listed).most_common(1)[0][0] if listed else "dash"
+    new_lines = ["- " + ingredient_text({"name": c["ingredient"], "amount": c["new"], "style": style, "sep": " - "})
+                 for c in additions]
+    if additions and listed:
+        main = [i for i in listed if i["group"] is None] or listed
+        at = item_end(lines, max(i["line"] for i in main))
+        lines[at:at] = new_lines
+    elif additions and "ingredients" in rec["sections"]:
+        at = rec["sections"]["ingredients"][0]
+        lines[at:at] = ["", *new_lines]
+    elif additions:
+        missing += [c["ingredient"] for c in additions]
+        additions = []
+    for c in additions:
+        said.append(f"{c['ingredient']} is in")
+        by_hand.append(c["ingredient"])
+    count_write(agent)
+    if verdict == "dropped":
+        what = "the change" if len(said) == 1 else f"{len(said)} changes"
+        text = f"Dropped {what} on {title}: {spoken_join(said)}. The recipe stays as it was."
+    else:
+        parts = [f"Kept on {title}: {spoken_join(said)}." if said else f"Kept on {title}."]
+        if by_hand:
+            parts.append(f"The steps need {spoken_join(by_hand)} put in by hand.")
+        if missing:
+            parts.append(f"I couldn't find {spoken_join(missing)} in the ingredients, so change it there by hand.")
+        text = " ".join(parts)
+    subject = message or f"{'Keep' if verdict == 'kept' else 'Drop'} {len(chosen)} change(s) on {title}"
+    commit_id = save_list(agent, p, lines, subject, recipe_trailers(title, via, "settle_recipe_change", agent,
+                                                                     trailers))
+    out = {"recipe": title, "path": p, "verdict": verdict, "settled": [c["text"] for c in chosen], "message": text}
+    if commit_id:
+        out["commit"] = commit_id
+    return out
+
+
+def recipe_card(r, factor=1, clean=False):
+    """What a print shows: the recipe scaled, with its open tries in unless clean."""
+    rec = load_recipe(r)
+    ingredients = rec["ingredients"] if clean else with_tries(rec)
+    clean_text = lambda t: redact(t)[0]  # noqa: E731 - nothing hidden is printed either
+    servings = rec["servings"]
+    shown = None
+    if servings:
+        made = servings * factor
+        shown = int(made) if abs(made - round(made)) < 1e-9 else round(made, 1)
+    return {
+        "title": clean_text(r["title"]),
+        "servings": shown,
+        "base_servings": servings,
+        "factor": round(factor, 4),
+        "time": clean_text(rec["time"]),
+        "ingredients": [{"group": clean_text(i["group"]) if i.get("group") else None, "name": clean_text(i["name"]),
+                         "amount": clean_text(scale_amount(i["amount"], factor)),
+                         "was": clean_text(scale_amount(i["was"], factor)) if i.get("was") else None,
+                         "added": bool(i.get("added"))} for i in ingredients],
+        "prep": [{"name": clean_text(g["name"]) if g["name"] else None, "items": [clean_text(x) for x in g["items"]]}
+                 for g in rec["prep"]],
+        "steps": [{"text": clean_text(s["text"]), "sub": [clean_text(x) for x in s["sub"]]} for s in rec["steps"]],
+        "trying": [] if clean else [clean_text(c["text"]) for c in open_tries(rec)],
+        "notes": [clean_text(n) for n in rec["notes"]],
+        "clean": bool(clean),
+        "printed": datetime.date.today().isoformat(),
+    }
+
+
+def to_printer(card):
+    """Hands a card to the print service; its reply, or Refused."""
+    if not PRINT_SOCKET:
+        raise Refused("Printing isn't set up on this host yet.")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(DEADLINE)
+            s.connect(PRINT_SOCKET)
+            s.sendall(json.dumps(card, ensure_ascii=False).encode("utf-8") + b"\n")
+            s.shutdown(socket.SHUT_WR)
+            data = b""
+            while len(data) < 65536:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        reply = json.loads(data.decode("utf-8"))
+    except (OSError, socket.timeout, ValueError) as err:
+        print(f"notes: the print service: {type(err).__name__}: {err}", file=sys.stderr)
+        raise Refused("I couldn't reach the printer just now.") from None
+    if not isinstance(reply, dict) or not reply.get("ok"):
+        raise Refused(str((reply or {}).get("error") or "The printer didn't take it.")[:200])
+    return reply
+
+
+def print_recipe(agent, recipe="", servings="", scale="", clean=False, via=""):
+    list_via(agent, via)
+    r = recipe_named(recipe)
+    clean = flag_arg(clean, "clean")
+    rec = load_recipe(r)
+    factor, how, note = scale_arg(rec, r["title"], servings, scale)
+    now = time.monotonic()
+    while PRINTS and now - PRINTS[0] > 3600:
+        PRINTS.popleft()
+    if len(PRINTS) >= PRINTS_PER_HOUR:
+        raise Refused(f"That's {PRINTS_PER_HOUR} prints in the last hour, the most I'll send; try again later.")
+    card = recipe_card(r, factor, clean)
+    reply = to_printer(card)
+    PRINTS.append(now)
+    tries = [] if clean else open_tries(rec)
+    one = len(tries) == 1
+    if tries and all(c["ingredient"] for c in tries):
+        with_what = f", with {spoken_join(try_label(c) for c in tries)} {'change' if one else 'changes'}"
+    elif tries:
+        with_what = f", with {'one change' if one else f'{len(tries)} changes'} to try"
+    else:
+        with_what = ""
+    # "Sent Chowder for 6 to the printer", "Sent Chowder, doubled, to the printer".
+    scaled = "" if not how else f" {how}" if how.startswith("for ") else f", {how},"
+    return {"recipe": r["title"], "path": r["path"], "factor": card["factor"], "servings": card["servings"],
+            "trying": card["trying"], "job": reply.get("job"), "pages": reply.get("pages"),
+            "message": f"Sent {r['title']}{scaled} to the printer{with_what}.{note}"}
+
+
+def add_recipe_to_list(agent, recipe="", servings="", scale="", list="", message="", via=""):
+    via = list_via(agent, via)
+    r = recipe_named(recipe)
+    message = optional_message(message)
+    rec = load_recipe(r)
+    factor, how, note = scale_arg(rec, r["title"], servings, scale)
+    p = find_list(list) if str(list).strip() else find_list("shopping")
+    meta = INDEX.meta(p)
+    title = meta["title"]
+    lines, _ = list_parts(read_text(p))
+    staples = [words(s) for s in STAPLES]
+    left_off, done = [], []
+    for i in with_tries(rec):
+        name = " ".join(i["name"].split())
+        if not name:
+            continue
+        if any(same(words(name), s) for s in staples):
+            left_off.append(name.lower())
+            continue
+        amount = scale_amount(i["amount"], factor)
+        item = f"{name} ({amount})" if amount and parse_amount(amount) else name
+        done.append(add_one(lines, True, item, ""))
+    changed = [d["item"] for d in done if d["status"] in ("added", "back")]
+    already = [d["item"] for d in done if d["status"] == "already"]
+    phrase = list_phrase(title)
+    plain = lambda t: re.sub(r"\s*\([^()]*\)$", "", t)  # noqa: E731 - the item without its amount, to say it
+    head = r["title"] + (f", {how}," if how else "")
+    if not done:
+        text = f"Everything {r['title']} needs is a staple, so nothing went on {phrase}."
+    elif not changed:
+        text = f"Everything for {head} is already on {phrase}."
+    elif len(changed) <= 3:
+        text = f"Added {spoken_join(plain(c) for c in changed)} for {head} to {phrase}."
+    else:
+        text = f"Added {len(changed)} things for {head} to {phrase}."
+    if left_off and changed:
+        text += f" Left off {spoken_join(left_off)}."
+    if already and changed:
+        one = len(already) == 1
+        if len(already) <= 3:
+            text += f" {sentence(spoken_join(plain(a) for a in already))} {'was' if one else 'were'} already there."
+        else:
+            text += f" The other {len(already)} were already there."
+    out = {"recipe": r["title"], "list": title, "path": p, "factor": round(factor, 4), "left_off": left_off,
+           "items": [{k: d[k] for k in ("item", "status")} for d in done], "message": text + note,
+           "status": "added" if changed else "already"}
+    if changed:
+        count_write(agent)
+        subject = message or f"Add {r['title']}'s ingredients to {title}"
+        out["commit"] = save_list(agent, p, lines, subject, list_trailers(
+            title, via, "add_recipe_to_list", agent, Recipe=[r["title"]], Added=changed))
+    return out
 
 
 def create_list(agent, name="", aliases=None, sections=None, items=None, separate=False, message="", via=""):
@@ -2219,15 +3048,16 @@ def sweep_lists():
 OPS = {f.__name__: f for f in (search_notes, read_note, list_notes, backlinks, note_history,
                                 create_note, append_to_note, replace_in_note, rewrite_note, move_note,
                                 lists, read_list, add_to_list, tick_off_list, create_list, rename_on_list,
-                                move_on_list, archive_list, find_recipe)}
+                                move_on_list, archive_list, find_recipe, add_recipe_to_list, note_recipe_change,
+                                settle_recipe_change, print_recipe)}
 LOCK = threading.Lock()
 
 
 def handle(agent, request):
     if not isinstance(request, dict) or request.get("op") not in OPS:
         raise Refused(f"unknown request; the operations are {', '.join(OPS)}")
-    if agent in LIST_ONLY and request["op"] not in LIST_OPS:
-        raise Refused(f"this caller may only use the list operations ({', '.join(LIST_OPS)})")
+    if agent in LIST_ONLY and request["op"] not in LIST_OPS + RECIPE_OPS:
+        raise Refused(f"this caller may only use the list and recipe operations ({', '.join(LIST_OPS + RECIPE_OPS)})")
     args = request.get("args") or {}
     if not isinstance(args, dict):
         raise Refused("args is an object")

@@ -104,8 +104,10 @@ for name, script in package["script"].items():
     check("  ...describes itself and each field for the model", bool(script.get("description"))
           and all(f.get("description") for f in (script.get("fields") or {}).values()))
     answer = next((s["variables"]["answer"] for s in script["sequence"] if "answer" in (s.get("variables") or {})), {})
-    want = {"say"} | (set() if set(ops) <= {"read_list", "lists", "find_recipe"} else {"changed"})
-    check("  ...answers the model with say, and changed when it can change a list", want <= set(answer)
+    want = {"say"} | ({"sent"} if ops == ["print_recipe"] else set()
+                      if set(ops) <= {"read_list", "lists", "find_recipe"} else {"changed"})
+    check("  ...answers the model with say, and changed when it can change a note (sent when it prints)",
+          want <= set(answer)
           and any("stop" in s and s.get("response_variable") == "answer" for s in script["sequence"]))
     check("  ...and the instructions name it", re.search(rf"\b{name}\b", instructions) is not None)
 named = set(re.findall(r"\b([a-z]+(?:_[a-z]+)+)\b", instructions)) - {"with_items", "to_section"}

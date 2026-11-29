@@ -1,0 +1,221 @@
+/* A recipe to cook from, on US Letter: black on white, big enough to read
+   from the counter, boxes to tick, and room to write. print.py's page()
+   makes the HTML this styles. */
+
+@page {
+  size: Letter;
+  margin: 0.5in 0.55in 0.55in;
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font: 9pt "Atkinson Hyperlegible", sans-serif;
+    color: #555;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html {
+  font: 12pt/1.3 "Atkinson Hyperlegible", "DejaVu Sans", sans-serif;
+  color: #000;
+  background: #fff;
+}
+
+body { margin: 0; }
+
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+
+ul, ol { list-style: none; }
+
+header {
+  border-bottom: 2.5pt solid #000;
+  padding-bottom: 5pt;
+  margin-bottom: 10pt;
+}
+
+h1 {
+  font-size: 22pt;
+  line-height: 1.1;
+}
+
+.meta {
+  margin-top: 4pt;
+  font-size: 11pt;
+}
+
+.meta span + span::before {
+  content: "·";
+  padding: 0 7pt;
+}
+
+h2 {
+  font-size: 9.5pt;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4pt;
+}
+
+h3 {
+  font-size: 9.5pt;
+  font-weight: bold;
+  margin: 6pt 0 2pt;
+}
+
+section { margin-bottom: 11pt; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+td { vertical-align: top; }
+
+.box {
+  display: inline-block;
+  width: 9.5pt;
+  height: 9.5pt;
+  border: 1.2pt solid #000;
+  border-radius: 1.5pt;
+}
+
+/* What's being tried this time, to settle after cooking. */
+.trying {
+  border: 2pt solid #000;
+  border-radius: 5pt;
+  padding: 6pt 9pt 4pt;
+}
+
+.trying td { padding: 2pt 0; }
+
+.trying .verdict {
+  width: 1%;
+  white-space: nowrap;
+  font-size: 10pt;
+  padding-left: 10pt;
+}
+
+.trying .verdict .box {
+  margin-right: 3pt;
+  vertical-align: -1pt;
+}
+
+/* Ingredients beside the prep: a table each, side by side. */
+.columns {
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+  margin-bottom: 11pt;
+}
+
+.columns > section {
+  display: table-cell;
+  width: 50%;
+  margin-bottom: 0;
+}
+
+.columns > section + section { padding-left: 16pt; }
+
+.columns.one > section { width: 62%; }
+
+.ingredients h3:first-of-type { margin-top: 0; }
+
+.ingredients td {
+  padding: 2pt 0;
+  border-bottom: 0.5pt solid #bbb;
+}
+
+.ingredients .tick {
+  width: 16pt;
+  padding-top: 3.5pt;
+}
+
+.ingredients .amount {
+  font-weight: bold;
+  text-align: right;
+  white-space: nowrap;
+  padding-left: 8pt;
+}
+
+.tried { font-size: 12pt; }
+
+.was {
+  display: block;
+  font-weight: normal;
+  font-size: 8.5pt;
+  line-height: 1;
+}
+
+.bowl {
+  border: 1.2pt solid #000;
+  border-radius: 5pt;
+  padding: 4pt 8pt;
+  margin-bottom: 5pt;
+  page-break-inside: avoid;
+}
+
+.bowl h3 { margin: 0 0 2pt; }
+
+.bowl li { padding: 1pt 0; }
+
+.bowl li::before {
+  content: "–";
+  padding-right: 5pt;
+}
+
+/* The steps, numbered big. */
+.steps ol { counter-reset: step; }
+
+.steps ol > li {
+  counter-increment: step;
+  position: relative;
+  padding: 0 0 7pt 28pt;
+  line-height: 1.4;
+  page-break-inside: avoid;
+}
+
+.steps ol > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -1pt;
+  width: 20pt;
+  height: 20pt;
+  border: 1.5pt solid #000;
+  border-radius: 50%;
+  font-weight: bold;
+  font-size: 11pt;
+  line-height: 17pt;
+  text-align: center;
+}
+
+.steps li ul { margin-top: 2pt; }
+
+.steps li li::before {
+  content: "–";
+  padding-right: 5pt;
+}
+
+.notes li { padding: 1pt 0; }
+
+.notes li::before {
+  content: "–";
+  padding-right: 5pt;
+}
+
+/* Room to write how it went. */
+.log { page-break-inside: avoid; }
+
+.prep .log { margin-top: 10pt; }
+
+.cooked { margin-bottom: 4pt; }
+
+.cooked .blank {
+  display: inline-block;
+  width: 110pt;
+  border-bottom: 1pt solid #000;
+}
+
+.line {
+  height: 22pt;
+  border-bottom: 0.75pt solid #777;
+}

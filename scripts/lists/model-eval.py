@@ -29,10 +29,12 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -87,6 +89,27 @@ def field_schema(field):
     return {**schema, "description": " ".join(str(field.get("description") or field.get("name")).split())}
 
 
+PRINTED = []  # what print_recipe sent, as the print service gets it
+PRINTER = pathlib.Path(tempfile.mkdtemp(prefix="lists-eval-print-")) / "print.sock"
+
+
+def fake_printer():
+    """Stands in for the print service: takes each card and says it's printing."""
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(PRINTER))
+    srv.listen(4)
+    while True:
+        conn, _ = srv.accept()
+        data = b""
+        while chunk := conn.recv(65536):
+            data += chunk
+        PRINTED.append(json.loads(data))
+        conn.sendall(json.dumps({"ok": True, "job": f"kitchen-{len(PRINTED)}", "pages": 1}).encode() + b"\n")
+        conn.close()
+
+
+threading.Thread(target=fake_printer, daemon=True).start()
+
 TOOLS = [{"type": "function", "function": {
     "name": name, "description": " ".join(script["description"].split()),
     "parameters": {"type": "object", "properties": {k: field_schema(f) for k, f in (script.get("fields") or {}).items()},
@@ -107,6 +130,7 @@ class Vault:
         os.environ.update(VAULT=str(self.vault), STATE_DIR=str(self.dir / "state"), NOTES_PATTERNS=str(PATTERNS))
         self.notes = load(NOTES, f"notes_{id(self)}")
         self.notes.LIST_ONLY.add("lists-gateway")
+        self.notes.PRINT_SOCKET = str(PRINTER)
         self.notes.init_repo()
         with self.notes.LOCK:
             self.notes.settle()
@@ -232,6 +256,21 @@ def seed(*lists, extra=None):
 
 FISH_TACOS = ("---\ntags: [recipe]\n---\n# Fish Tacos\n\n## Ingredients\n\n- 1 lb cod\n- corn tortillas\n- limes\n"
               "- cabbage\n\n## Steps\n\n- fry the fish\n")
+CORN_CHOWDER = ("---\ntags: [recipe]\nservings: 6\n---\n# Corn Chowder\n\n## Ingredients\n\n- bacon - 4 slices\n"
+                "- onion - 1 large\n- garlic - 2 cloves\n- corn - 3 cups\n- potatoes - 1 lb\n- milk - 2 cups\n"
+                "- salt - to taste\n\n## Prep\n\n- Bacon\n  - chop the bacon\n- Aromatics\n  - dice the onion\n"
+                "  - mince the garlic\n\n## Steps\n\n1. Cook the bacon till crisp.\n2. Soften the aromatics in the fat.\n"
+                "3. Add the rest and simmer.\n")
+
+
+def fried_rice(changes=""):
+    return ("---\ntags: [recipe]\nservings: 4\n---\n# Basil Fried Rice\n\n## Ingredients\n\n- rice - 3 cups\n"
+            "- eggs - 2\n- thai basil - 2 tbsp\n- fish sauce - 1 tbsp\n- garlic - 3 cloves\n- oil - 2 tbsp\n\n"
+            "## Steps\n\n1. Scramble the eggs.\n2. Fry the rice with the garlic.\n3. Stir in the rest.\n"
+            + (f"\n## Changes\n\n{changes}\n" if changes else ""))
+
+
+RECIPES = {"Recipes/Corn Chowder.md": CORN_CHOWDER, "Recipes/Basil Fried Rice.md": fried_rice()}
 
 
 # Checks: each gets the vault, what the model said after each turn, every list's items after each turn
@@ -363,7 +402,7 @@ def check_tacos(v, said, after, calls):
     problems = []
     if not asked(said[0]) or after[0].get("Shopping") != ["Milk"]:
         problems.append(f"it didn't ask what kind of tacos before adding: {after[0]}")
-    if not any(c["tool"] == "find_recipe" for c in calls):
+    if not any(c["tool"] in ("find_recipe", "add_recipe_to_list") for c in calls):
         problems.append("it never looked for a recipe")
     if len(v.items("Shopping")) < 4:
         problems.append(f"Shopping has {v.items('Shopping')}")
@@ -376,6 +415,49 @@ def check_recipe(v, said, after, calls):
     problems = [] if has(v.items("Shopping"), "cod", "tortilla", "lime") else [f"Shopping has {v.items('Shopping')}"]
     if "fish tacos" not in " ".join(said).lower():
         problems.append("it didn't say which recipe it used")
+    return problems
+
+
+def recipe_text(v, title):
+    return (v.vault / "Recipes" / f"{title}.md").read_text()
+
+
+def check_recipe_shop(v, said, after, calls):
+    items = v.items("Shopping")
+    problems = [] if has(items, "bacon (8 slices)", "corn (6 cups)", "potatoes (2 lb)") else [f"Shopping has {items}"]
+    if any("salt" in i.lower() for i in items):
+        problems.append(f"it added a staple: {items}")
+    if not any(c["tool"] == "add_recipe_to_list" for c in calls):
+        problems.append("it didn't use add_recipe_to_list")
+    return problems
+
+
+def check_try(title, line, unchanged):
+    def check(v, said, after, calls):
+        text = recipe_text(v, title)
+        problems = [] if re.search(rf"^- try \d{{4}}-\d{{2}}-\d{{2}}: {re.escape(line)}", text, re.M) else \
+            [f"no try for {line!r}: {text.split('## Steps')[-1]!r}"]
+        if unchanged not in text:
+            problems.append(f"the recipe itself changed: {unchanged!r} is gone")
+        return problems
+    return check
+
+
+def check_kept(v, said, after, calls):
+    text = recipe_text(v, "Basil Fried Rice")
+    problems = [] if "- thai basil - 3 tbsp\n" in text else ["the basil isn't 3 tbsp in the recipe"]
+    if not re.search(r"^- kept \d{4}-\d{2}-\d{2}: thai basil", text, re.M):
+        problems.append("the try isn't marked kept")
+    return problems
+
+
+def check_printed(v, said, after, calls):
+    card = next((c for c in reversed(PRINTED) if c["title"] == "Basil Fried Rice"), None)
+    if not card or not any(c["tool"] == "print_recipe" for c in calls):
+        return ["nothing was printed"]
+    problems = [] if card["servings"] == 6 and card["factor"] == 1.5 else [f"it printed for {card['servings']}"]
+    if not card["trying"]:
+        problems.append("the print left out what's being tried")
     return problems
 
 
@@ -431,6 +513,18 @@ CASES = {
     "tacos": (seed(shopping("Milk")), ["add things for tacos", "quick and cheap"], check_tacos),
     "recipe": (seed(shopping("Milk"), extra={"Recipes/Fish Tacos.md": FISH_TACOS}),
                ["add what I need for fish tacos"], check_recipe),
+    "recipe-shop": (seed(shopping("Milk"), extra=RECIPES), ["add the ingredients for the corn chowder, doubled"],
+                    check_recipe_shop),
+    "recipe-more": (seed(shopping("Milk"), extra=RECIPES), ["the fried rice needs more basil flavor"],
+                    check_try("Basil Fried Rice", "thai basil 2 tbsp →", "- thai basil - 2 tbsp\n")),
+    "recipe-amount": (seed(shopping("Milk"), extra=RECIPES), ["change the garlic on the corn chowder to 4 cloves"],
+                      check_try("Corn Chowder", "garlic 2 cloves → 4 cloves", "- garlic - 2 cloves\n")),
+    "recipe-kept": (seed(shopping("Milk"), extra={**RECIPES, "Recipes/Basil Fried Rice.md": fried_rice(
+        "- try 2026-11-20: thai basil 2 tbsp → 3 tbsp. Needed more basil flavor.")}),
+                    ["I made the fried rice, the basil change worked"], check_kept),
+    "recipe-print": (seed(shopping("Milk"), extra={**RECIPES, "Recipes/Basil Fried Rice.md": fried_rice(
+        "- try 2026-11-20: thai basil 2 tbsp → 3 tbsp. Needed more basil flavor.")}),
+                     ["print the fried rice recipe for 6"], check_printed),
     "read": (seed(shopping("Milk"), xmas("## Mom\n\n- [ ] Necklace\n\n## Theo\n\n- [ ] Book")),
              ["what's on the christmas list"], check_read),
     "rename-list": (seed(shopping(), xmas("## Mom\n\n- [ ] Necklace")), ["rename the christmas list to christmas 2026"],

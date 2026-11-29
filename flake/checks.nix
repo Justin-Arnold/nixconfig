@@ -42,6 +42,7 @@ lib.genAttrs systems (system:
     paperclip-events = import ../hosts/agents/paperclip-events/check.nix { inherit pkgs; };
     notes = import ../hosts/agents/notes/check.nix { inherit pkgs; };
     lists-gateway = import ../hosts/agents/lists-gateway/check.nix { inherit pkgs; };
+    recipe-print = import ../hosts/agents/recipe-print/check.nix { inherit pkgs; };
     notes-mcp = import ../modules/roles/hermes-agents/notes-mcp/check.nix { inherit pkgs; };
     jev-mcp = import ../modules/roles/hermes-agents/jev-mcp/check.nix { inherit pkgs; };
     paperclip-mcp = import ../modules/roles/hermes-agents/paperclip-mcp/check.nix { inherit pkgs; };

@@ -49,6 +49,7 @@ in
       ./paperclip-events.nix
       ./notes.nix
       ./lists-gateway.nix
+      ./recipe-print.nix
       ../../modules/common
       ../../modules/profiles/server.nix
       ../../modules/platforms/nixos
@@ -172,6 +173,11 @@ in
   # (./lists-gateway.nix). Its key for HA is in SOPS (lists/keys/ha) and in
   # HA's secrets.yaml.
   agents.lists.enable = true;
+
+  # Justin's recipes on the kitchen printer, when Home Assistant or an agent
+  # asks the vault service to print one (./recipe-print.nix). The printer has
+  # to be on when this host is switched.
+  agents.recipePrint.enable = true;
 
   # The TrueNAS share for ./backup.nix, by address so the mount never waits
   # on DNS.

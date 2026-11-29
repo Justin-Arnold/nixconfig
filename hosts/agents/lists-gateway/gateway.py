@@ -19,8 +19,15 @@ item or items, section); tick_off_list (the same, and dropped, with_items);
 create_list (name, aliases, sections, items, separate), which adds to the
 list when it exists; rename_on_list (list, old, new); move_on_list (list,
 item, to_section, to_list); archive_list (list, with_items); and find_recipe
-(query): a recipe's ingredients, for "add what I need for tacos". It can
-read nothing else. A refusal is still 200, with ok false and say giving the
+(query): a recipe's ingredients, for "add what I need for tacos".
+
+Then Justin's recipes: add_recipe_to_list (recipe, servings or scale, list),
+a recipe's ingredients onto a list in one go; note_recipe_change (recipe,
+change, ingredient, amount), something to try next time; settle_recipe_change
+(recipe, verdict, change), once he's cooked it: kept puts it into the recipe,
+dropped doesn't; and print_recipe (recipe, servings or scale, clean). They
+change a recipe only in its Changes section and, for a kept try, its
+Ingredients. It can read and change nothing else. A refusal is still 200, with ok false and say giving the
 reason (or a question to ask, like "Which list: ...?"), so Home Assistant
 speaks it. A missing or wrong key is 401, and an unknown path 404.
 
@@ -51,10 +58,14 @@ ARGS = {
     "move_on_list": {"list", "item", "to_section", "to_list"},
     "archive_list": {"list", "with_items"},
     "find_recipe": {"query"},
+    "add_recipe_to_list": {"recipe", "servings", "scale", "list"},
+    "note_recipe_change": {"recipe", "change", "ingredient", "amount"},
+    "settle_recipe_change": {"recipe", "verdict", "change"},
+    "print_recipe": {"recipe", "servings", "scale", "clean"},
 }
 LISTS = {"aliases", "items", "sections"}
 # True or false. Home Assistant's templates can give these as text; false is left out like an empty slot.
-FLAGS = {"dropped", "with_items", "separate"}
+FLAGS = {"dropped", "with_items", "separate", "clean"}
 MAX_BODY = 16_384
 MAX_REPLY = 2_000_000
 DEADLINE = 20

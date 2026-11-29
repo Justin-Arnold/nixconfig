@@ -560,7 +560,7 @@ proc.terminate()
 proc.wait()
 
 proc = start("1=coordinator", NOTES_LIST_CALLERS=f"{uid}=lists-gateway")
-check("a list-only caller can't use the other operations", "only use the list operations" in
+check("a list-only caller can't use the other operations", "only use the list and recipe operations" in
       call("list_notes").get("error", ""))
 check("  ...says which client it's for", "via" in call("add_to_list", list="shopping", item="bread").get("error", ""))
 check("  ...can look up recipes", ok(call("find_recipe", query="tacos", via="ha"))["recipes"][0]["title"] == "Fish Tacos")
@@ -570,6 +570,186 @@ check("  ...and its adds are its own, for that client", bread and bread["status"
       and "Via: ha\nTool: add_to_list" in git("log", "-1", "--format=%b") and "Agent:" not in git("log", "-1", "--format=%b"))
 check("  ...and can fix things too", ok(call("rename_on_list", list="christmas shopping", old="dayna", new="dana",
                                               via="ha"))["message"] == "Renamed Dayna to Dana on the Christmas Shopping list.")
+proc.terminate()
+proc.wait()
+
+# Recipes -----------------------------------------------------------------------
+I = notes.ingredient_of
+check("an ingredient reads as name - amount", I("thick cut bacon - 1 lb") == {"name": "thick cut bacon",
+                                                                               "amount": "1 lb", "style": "dash",
+                                                                               "sep": " - "})
+check("  ...or name (amount)", (I("onion (1 large)")["name"], I("onion (1 large)")["amount"]) == ("onion", "1 large"))
+check("  ...or amount first", (I("2 cans white beans")["name"], I("2 cans white beans")["amount"]) == ("white beans", "2 cans"))
+check("  ...and a paren that isn't an amount stays in the name", I("clams (canned)")["name"] == "clams (canned)"
+      and I("salt (to taste)")["amount"] == "to taste")
+S = notes.scale_amount
+for amount, factor, want in [("2 tbsp", 1.5, "3 tbsp"), ("1/2 cup", 3, "1½ cups"), ("1 1/2 cups", 0.5, "¾ cup"),
+                             ("1 tsp", 3, "1 tbsp"), ("2 tbsp", 2, "¼ cup"), ("2 large", 0.75, "1½ large"),
+                             ("4 spoonfuls", 0.25, "1 spoonful"), ("1 lb", 1.5, "1.5 lb"), ("1-2 tsp", 2, "2-4 tsp"),
+                             ("1 can (14 oz)", 2, "2 cans (14 oz)"), ("to taste", 2, "to taste"),
+                             ("2 tbsp", 1, "2 tbsp"), ("200 g", 1.5, "300 g"), ("4+", 2, "8+"),
+                             ("1 can, drained", 2, "2 cans, drained")]:
+    check(f"{amount} times {factor} is {want}", S(amount, factor) == want)
+for amount, want in [("3 tbsp", "3 tablespoons"), ("½ cup", "half a cup"), ("1½ cups", "1 and a half cups"),
+                     ("¾ cup", "three quarters of a cup"), ("2-3 tbsp", "2 to 3 tablespoons"),
+                     ("4 spoonfuls", "4 spoonfuls")]:
+    check(f"{amount} is said {want}", notes.spoken_amount(amount) == want)
+check("a list item's amount in a paren doesn't count when matching",
+      notes.same(W("Thick cut bacon (2 lb)"), W("thick cut bacon")))
+NOODLES = VAULT / "Recipes" / "Garlic Noodles.md"
+NOODLES.write_text("---\ntags: [recipe]\nservings: 4\ntime: 25 min\nupdated: 2026-01-01\n---\n# Garlic Noodles\n\n"
+                   "## Ingredients\n\n- noodles - 1 lb\n- butter (4 tbsp)\n- garlic - 8 cloves\n- 2 tbsp soy sauce\n"
+                   "- hot sauce - 1 tsp\n- salt - to taste\n- olive oil - 1 tbsp\n\n### Topping\n\n- scallions - 2\n\n"
+                   "## Prep\n\n- Garlic\n  - mince the garlic\n- chop the scallions\n\n## Steps\n\n"
+                   "1. Boil the noodles.\n2. Cook the garlic in the butter till golden.\n3. Toss it all together.\n\n"
+                   "## Notes\n\n- Good cold too.\n")
+rec = notes.parse_recipe(NOODLES.read_text())
+check("a recipe note parses: servings, ingredients (with their group), prep groups, steps and notes",
+      rec["servings"] == 4 and rec["time"] == "25 min"
+      and [(i["name"], i["amount"], i["group"]) for i in rec["ingredients"]][-2:] ==
+      [("olive oil", "1 tbsp", None), ("scallions", "2", "Topping")]
+      and rec["prep"] == [{"name": "Garlic", "items": ["mince the garlic"]},
+                          {"name": None, "items": ["chop the scallions"]}]
+      and [s["text"] for s in rec["steps"]][0] == "Boil the noodles." and len(rec["steps"]) == 3
+      and rec["notes"] == ["Good cold too."] and rec["changes"] == [])
+
+printed = []
+
+
+def fake_printer(path):
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(path))
+    srv.listen(4)
+    while True:
+        conn, _ = srv.accept()
+        data = b""
+        while chunk := conn.recv(65536):
+            data += chunk
+        printed.append(json.loads(data))
+        conn.sendall(json.dumps({"ok": True, "job": f"kitchen-{len(printed)}", "pages": 1}).encode() + b"\n")
+        conn.close()
+
+
+PRINTER = TMP / "print.sock"
+threading.Thread(target=fake_printer, args=(PRINTER,), daemon=True).start()
+proc = start(f"{uid}=researcher", NOTES_PRINT_SOCKET=str(PRINTER))
+found = ok(call("find_recipe", query="garlic noodles"))["recipes"][0]
+check("find_recipe gives a recipe's servings and amounts too", found["servings"] == 4
+      and {"name": "garlic", "amount": "8 cloves"} in found["amounts"] and found["trying"] == [])
+
+shop = ok(call("add_recipe_to_list", recipe="the garlic noodles", servings="8"))
+text = SHOP.read_text()
+check("add_recipe_to_list adds the ingredients to Shopping, scaled, in one commit", shop and shop["status"] == "added"
+      and all(f"- [ ] {x}" in text for x in ("Noodles (2 lb)", "Butter (½ cup)", "Garlic (16 cloves)",
+                                             "Soy sauce (¼ cup)", "Scallions (4)"))
+      and git("log", "-1", "--format=%b").startswith("List: Shopping\nRecipe: Garlic Noodles\nAdded: Noodles (2 lb)"))
+check("  ...leaving off the staples, and saying so", "Salt" not in text and "Olive oil" not in text
+      and shop["left_off"] == ["salt", "olive oil"]
+      and shop["message"] == "Added 6 things for Garlic Noodles, for 8, to the Shopping list. Left off salt and olive oil.")
+again = ok(call("add_recipe_to_list", recipe="garlic noodles", scale="double"))
+check("  ...and adding them again changes nothing", again["status"] == "already" and "commit" not in again
+      and again["message"] == "Everything for Garlic Noodles, doubled, is already on the Shopping list.")
+check("a recipe in Recipe Book is read, but not changed", call("note_recipe_change", recipe="chili", change="more beans")
+      .get("error") == "Chili is in Recipe Book. It needs a note of its own before I can change it.")
+check("an ingredient with no amount asks how much", call("note_recipe_change", recipe="garlic noodles",
+                                                         ingredient="garlic").get("error")
+      == "How much garlic next time? It's 8 cloves now.")
+check("an ingredient that's two asks which", call("note_recipe_change", recipe="garlic noodles", ingredient="sauce",
+                                                  amount="more").get("error") == "Which one: soy sauce or hot sauce?")
+more = ok(call("note_recipe_change", recipe="garlic noodles", ingredient="garlic", amount="more",
+               change="it needs more garlic"))
+today = time.strftime("%Y-%m-%d")
+check("note_recipe_change writes a try under a new Changes heading, and reads it back", more
+      and NOODLES.read_text().endswith(f"## Changes\n\n- try {today}: garlic 8 cloves → 12 cloves. It needs more garlic.\n")
+      and more["message"] == "Next time on Garlic Noodles: garlic, 12 cloves instead of 8.")
+check("  ...and leaves the recipe itself alone", "- garlic - 8 cloves\n" in NOODLES.read_text())
+check("  ...in a commit that says what's tried", "Recipe: Garlic Noodles\nChange: try " in git("log", "-1", "--format=%b")
+      and "Tool: note_recipe_change" in git("log", "-1", "--format=%b"))
+ten = ok(call("note_recipe_change", recipe="garlic noodles", ingredient="garlic", amount="10"))
+check("a second try on the same ingredient replaces the first, in its unit", ten["status"] == "replaced"
+      and NOODLES.read_text().count("garlic 8 cloves →") == 1 and "garlic 8 cloves → 10 cloves" in NOODLES.read_text()
+      and ten["message"] == "Changed what's next on Garlic Noodles: garlic, 10 cloves instead of 8.")
+ok(call("note_recipe_change", recipe="garlic noodles", change="bloom the chili flakes in the butter"))
+lime = ok(call("note_recipe_change", recipe="garlic noodles", ingredient="lime juice", amount="1 tbsp"))
+check("a try can be in words, or an ingredient to add", lime["message"]
+      == "Next time on Garlic Noodles: add lime juice, 1 tablespoon."
+      and f"- try {today}: Bloom the chili flakes in the butter.\n- try {today}: add lime juice - 1 tbsp\n"
+      in NOODLES.read_text())
+check("more of an ingredient, said only in words, is that ingredient's amount",
+      ok(call("note_recipe_change", recipe="garlic noodles", change="it needs more scallion"))["message"]
+      == "Next time on Garlic Noodles: scallions, 3 instead of 2.")
+check("  ...and so is an ingredient with more or less in the words", ok(call(
+    "note_recipe_change", recipe="garlic noodles", ingredient="hot sauce", change="a bit less hot sauce"))["message"]
+      == "Next time on Garlic Noodles: hot sauce, three quarters of a teaspoon instead of 1.")
+check("  ...but not one that's two, or not measured", "try " + today + ": Less sauce." in (lambda: (
+    ok(call("note_recipe_change", recipe="garlic noodles", change="less sauce")), NOODLES.read_text())[1])())
+NOODLES.write_text("\n".join(l for l in NOODLES.read_text().split("\n")
+                             if not any(x in l for x in ("scallions 2 →", "hot sauce 1 tsp →", "Less sauce."))) )
+ok(call("list_notes"))
+tried = ok(call("find_recipe", query="garlic noodles"))["recipes"][0]["trying"]
+check("find_recipe gives the open tries", len(tried) == 3)
+
+lime_shop = ok(call("add_recipe_to_list", recipe="garlic noodles", servings="8"))
+check("shopping for a recipe includes what's being tried", lime_shop["status"] == "added"
+      and "- [ ] Lime juice (2 tbsp)" in SHOP.read_text() and "- [ ] Garlic (20 cloves)" not in SHOP.read_text()
+      and lime_shop["message"].startswith("Added Lime juice for Garlic Noodles, for 8, to the Shopping list."))
+
+sent = ok(call("print_recipe", recipe="garlic noodles"))
+card = printed[-1]
+garlic = next(i for i in card["ingredients"] if i["name"] == "garlic")
+check("print_recipe sends the recipe with its tries in", sent and sent["job"] == "kitchen-1"
+      and garlic["amount"] == "10 cloves" and garlic["was"] == "8 cloves"
+      and [i["name"] for i in card["ingredients"]][-3:] == ["olive oil", "lime juice", "scallions"]
+      and card["ingredients"][-2] == {"group": None, "name": "lime juice", "amount": "1 tbsp", "was": None,
+                                      "added": True}
+      and len(card["trying"]) == 3 and card["servings"] == 4 and card["prep"][0]["name"] == "Garlic"
+      and len(card["steps"]) == 3 and card["notes"] == ["Good cold too."])
+check("  ...and says so", sent["message"] == "Sent Garlic Noodles to the printer, with 3 changes to try.")
+check("a doubled print says so", ok(call("print_recipe", recipe="garlic noodles", scale="double", clean=True))["message"]
+      == "Sent Garlic Noodles, doubled, to the printer.")
+ok(call("print_recipe", recipe="garlic noodles", servings=8, clean=True))
+card = printed[-1]
+check("a clean print is the recipe as it is, scaled", card["clean"] and card["trying"] == [] and card["factor"] == 2
+      and card["servings"] == 8 and next(i for i in card["ingredients"] if i["name"] == "garlic")["amount"]
+      == "16 cloves" and not any(i["added"] for i in card["ingredients"]))
+check("a recipe that doesn't say what it makes prints as written", ok(call("print_recipe", recipe="fish tacos",
+                                                                           servings="6"))["message"]
+      == "Sent Fish Tacos to the printer. Fish Tacos doesn't say how many it serves, so it's as written.")
+
+check("settling with several tries asks which", call("settle_recipe_change", recipe="garlic noodles", verdict="kept")
+      .get("error") == "Which change on Garlic Noodles: the garlic, bloom the chili flakes in the butter or the lime "
+                       "juice?")
+kept = ok(call("settle_recipe_change", recipe="garlic noodles", verdict="kept", change="the garlic one"))
+text = NOODLES.read_text()
+check("a kept amount goes into the recipe, and its try is marked kept", kept
+      and "- garlic - 10 cloves\n" in text and f"- kept {today}: garlic 8 cloves → 10 cloves" in text
+      and kept["message"] == "Kept on Garlic Noodles: garlic is 10 cloves.")
+dropped = ok(call("settle_recipe_change", recipe="garlic noodles", verdict="dropped", change="chili flakes"))
+check("a dropped try leaves the recipe alone", dropped and f"- dropped {today}: Bloom the chili" in NOODLES.read_text()
+      and dropped["message"] == "Dropped the change on Garlic Noodles: bloom the chili flakes in the butter. The recipe "
+                                "stays as it was.")
+added = ok(call("settle_recipe_change", recipe="garlic noodles", verdict="keep"))
+text = NOODLES.read_text()
+check("a kept addition goes into the main ingredients, and the steps are left to Justin",
+      "- olive oil - 1 tbsp\n- lime juice - 1 tbsp\n\n### Topping" in text
+      and added["message"] == "Kept on Garlic Noodles: lime juice is in. The steps need lime juice put in by hand.")
+check("  ...and then there's nothing left to settle", call("settle_recipe_change", recipe="garlic noodles",
+                                                           verdict="kept").get("error")
+      == "There's nothing being tried on Garlic Noodles.")
+check("the recipe's other sections are untouched", "## Prep\n\n- Garlic\n  - mince the garlic\n" in text
+      and "## Notes\n\n- Good cold too.\n" in text and f"updated: {today}" in text)
+proc.terminate()
+proc.wait()
+
+proc = start("1=coordinator", NOTES_LIST_CALLERS=f"{uid}=lists-gateway")
+check("the gateway can note a change, as itself", ok(call("note_recipe_change", recipe="garlic noodles",
+                                                          ingredient="butter", amount="less", via="ha"))
+      and git("log", "-1", "--format=%an").strip() == "Lists gateway"
+      and "- try " in NOODLES.read_text() and "butter 4 tbsp → 3 tbsp" in NOODLES.read_text()
+      and "Via: ha\nTool: note_recipe_change" in git("log", "-1", "--format=%b"))
+check("  ...and printing is refused where there's no print service", call("print_recipe", recipe="garlic noodles",
+                                                                         via="ha").get("error")
+      == "Printing isn't set up on this host yet.")
 proc.terminate()
 proc.wait()
 
