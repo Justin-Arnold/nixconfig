@@ -930,6 +930,8 @@ MAX_ITEM = 200
 MAX_ITEMS = 25
 MAX_LIST_NAME = 60
 LIST_ITEM = re.compile(r"^[-*+][ \t]+(?:\[([ xX])\][ \t]+)?(.*?)[ \t]*$")
+# The link under a recipe's section on a list (add_recipe_to_list), which marks the section as one.
+RECIPE_LINK = re.compile(r"^\[\[[^\[\]\n]+\]\]$")
 # Words at the start that don't change what an item is ("some milk", "2 eggs").
 FILLER = {"a", "an", "the", "some", "any", "my", "our", "more", "another", "extra", "few", "couple", "of", "dozen",
           "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
@@ -1163,10 +1165,12 @@ def find_list(name):
 
 def list_parts(text):
     """The note's lines, and its sections: the part before any ## heading (named None), then one per heading,
-    each with its items. An item is a top-level `- [ ] text`, `- [x] text` or `- text` line."""
+    each with its items. An item is a top-level `- [ ] text`, `- [x] text` or `- text` line. A section is a
+    recipe's (recipe: its link) when a link to it comes under the heading before any item: add_recipe_to_list
+    puts one there."""
     lines = text.split("\n")
     _, start = frontmatter(text)
-    sections = [{"name": None, "line": None, "start": start, "items": []}]
+    sections = [{"name": None, "line": None, "start": start, "items": [], "recipe": None}]
     fenced = False
     for i in range(start, len(lines)):
         line = lines[i]
@@ -1178,11 +1182,14 @@ def list_parts(text):
         h = HEADING.match(line)
         if h:
             if len(h.group(1)) > 1:
-                sections.append({"name": h.group(2).strip(), "line": i, "start": i + 1, "items": []})
+                sections.append({"name": h.group(2).strip(), "line": i, "start": i + 1, "items": [], "recipe": None})
             continue
         m = LIST_ITEM.match(line)
         if m and m.group(2):
             sections[-1]["items"].append({"line": i, "text": m.group(2), "done": (m.group(1) or " ") != " "})
+        elif sections[-1]["name"] and not sections[-1]["items"] and not sections[-1]["recipe"] \
+                and RECIPE_LINK.match(line.strip()):
+            sections[-1]["recipe"] = line.strip()
     for n, s in enumerate(sections):
         s["end"] = sections[n + 1]["line"] if n + 1 < len(sections) else len(lines)
     return lines, sections
@@ -1275,7 +1282,24 @@ def touch_updated(lines):
             return
 
 
+def emptied_recipe_sections(lines):
+    """Takes off the sections add_recipe_to_list made (a heading, and the link to the recipe under it) once
+    nothing else is in them: their last item was ticked, swept or moved off. Its names, last first."""
+    _, sections = list_parts("\n".join(lines))
+    gone = []
+    for s in reversed(sections):
+        if not s["name"] or s["items"]:
+            continue
+        body = [line.strip() for line in lines[s["start"]:s["end"]] if line.strip()]
+        if len(body) == 1 and RECIPE_LINK.match(body[0]):
+            cut(lines, s["line"], s["end"])
+            gone.append(s["name"])
+    return gone
+
+
 def write_list(p, lines):
+    if in_lists(p):
+        emptied_recipe_sections(lines)
     touch_updated(lines)
     while len(lines) > 1 and not lines[-1].strip():
         lines.pop()
@@ -1379,7 +1403,7 @@ def locate(sections, spoken, target=None):
         found = near if len(near) == 1 else []
     if not found and target is None:
         parts = re.split(r"\s+for\s+", spoken, flags=re.I)
-        under = find_section(sections, parts[-1]) if len(parts) > 1 and parts[-1].strip() else None
+        under = find_section(sections, parts[-1], recipes=True) if len(parts) > 1 and parts[-1].strip() else None
         if under:
             return locate(sections, " for ".join(parts[:-1]), under)
     return found
@@ -1418,15 +1442,15 @@ def list_with(spoken, section=""):
     if len(spoken) == 1:
         tries += [x for x in re.split(r"\s*(?:,|&|\band\b|\bplus\b)\s*", spoken[0], flags=re.I) if x.strip()]
     def holds(sections, find=locate):
-        target = find_section(sections, section) if section else None
+        target = find_section(sections, section, recipes=True) if section else None
         if section and not target:
             return False
         return any(find(sections, x, target) for x in tries)
 
     found = lists_where(holds)
     if not found and len(spoken) == 1 and not section:
-        # "take Theo off": the list with their section.
-        found = lists_where(section_named(spoken[0]))
+        # "take Theo off", or "take the chowder off": the list with their section, or the recipe's.
+        found = lists_where(lambda sections: find_section(sections, spoken[0], recipes=True) is not None)
     if not found:
         # Only something like it ("thai chilies" for Bird's eye chiles): the one list that has that asks.
         near = lists_where(lambda sections: holds(sections, guesses))
@@ -1439,9 +1463,15 @@ def list_with(spoken, section=""):
     raise Refused(f"{sentence(spoken_join(spoken))} {'isn' if one else 'aren'}'t on any of your lists.")
 
 
-def find_section(sections, name):
+def find_section(sections, name, recipes=False):
+    """The section name means. With recipes, a recipe's section is found by part of its name too ("the chowder"
+    for Clam Chowder), when it's the only one like it; a person's has to be named in full."""
     want = words(name)
-    return next((s for s in sections if s["name"] and same(want, words(s["name"]))), None)
+    exact = next((s for s in sections if s["name"] and same(want, words(s["name"]))), None)
+    if exact or not recipes:
+        return exact
+    near = [s for s in sections if s["recipe"] and overlaps(want, words(s["name"]))]
+    return near[0] if len(near) == 1 else None
 
 
 def lists(agent, via=""):
@@ -1462,18 +1492,48 @@ def lists(agent, via=""):
     return {"lists": out, "message": message}
 
 
+def amount_of(text):
+    """The amount in an item's paren at the end ("Onion (2 large)" is "2 large"), or "" when there's none, or
+    what's in it isn't an amount (Toppings (lettuce, sour cream))."""
+    m = re.search(r"\(([^()]*)\)\s*$", text)
+    return m.group(1).strip() if m and parse_amount(m.group(1).strip()) else ""
+
+
+def plain_item(text):
+    """An item without its amount, as it's said: "Onion (2 large)" is Onion."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", text) or text
+
+
+def several_said(found):
+    """An item that's on a list more than once, once for each recipe: how many times, each amount with what it's
+    for, and what they come to when they add up. "twice: 1 for Chili and 2 large for Clam Chowder, 3 in all"."""
+    amounts = [amount_of(i["text"]) for _, i in found]
+    parts = [(spoken_amount(a) if a else "one with no amount") + (f" for {s['name']}" if s["name"] else "")
+             for (s, _), a in zip(found, amounts)]
+    times = {2: "twice", 3: "three times"}.get(len(found), f"{len(found)} times")
+    total = add_amounts(amounts) if all(amounts) else None
+    return f"{times}: {spoken_join(parts)}" + (f", {spoken_amount(total)} in all" if total else "")
+
+
 def find_everywhere(item):
     """Whether an item is on any list, for a question that names none."""
     spoken = " ".join(text_arg(item, "item", 1000).split())
-    places, found = [], None
+    places, found, hits = [], None, []
     for p, m in all_lists().items():
         _, sections = list_parts(read_text(p))
         open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
-        for s, i in locate(open_sections, spoken):
+        here = locate(open_sections, spoken)
+        hits += [(m["title"], here)] if here else []
+        for s, i in here:
             found = found or redact(i["text"])[0]
             places.append({"list": m["title"], "section": s["name"]})
     if not places:
         return {"list": None, "found": None, "places": [], "message": f"No, {spoken} isn't on any of your lists."}
+    if len(hits) == 1 and len(hits[0][1]) > 1:
+        # "how many onions do I need": on one list, once for each recipe.
+        name = plain_item(found)
+        return {"list": places[0]["list"], "found": name, "places": places,
+                "message": f"Yes, {name} is on {list_phrase(hits[0][0])} {several_said(hits[0][1])}."}
     where = [list_phrase(x["list"]) + (f" under {x['section']}" if x["section"] else "") for x in places]
     return {"list": places[0]["list"], "found": found, "places": places,
             "message": f"Yes, {found} is on {spoken_join(where)}."}
@@ -1494,7 +1554,11 @@ def read_list(agent, list="", item="", via=""):
         spoken = " ".join(text_arg(item, "item", 1000).split())
         open_sections = [{**s, "items": [i for i in s["items"] if not i["done"]]} for s in sections]
         found = locate(open_sections, spoken)
-        if found:
+        if len(found) > 1:
+            name = plain_item(redact(found[0][1]["text"])[0])
+            out.update(found=name, places=[{"section": s["name"], "item": redact(i["text"])[0]} for s, i in found],
+                       message=f"Yes, {name} is on {list_phrase(title)} {several_said(found)}.")
+        elif found:
             s, i = found[0]
             where = f", under {s['name']}" if s["name"] else ""
             out.update(found=redact(i["text"])[0], message=f"Yes, {redact(i['text'])[0]} is on {list_phrase(title)}{where}.")
@@ -1549,14 +1613,15 @@ def add_one(lines, flat, raw, section):
     _, sections = list_parts("\n".join(lines))
     has_sections = any(s["name"] for s in sections)
     has_items = any(s["items"] for s in sections)
-    if flat and name:
+    if flat and name and not find_section(sections, name, recipes=bool(section)):
+        # A list without sections makes none, but one it has (a recipe's) can be named.
         text, name = f"{text} for {name}", ""
     elif not name and not flat and (has_sections or not has_items):
         # "necklace for Sam": a section, on a list that has them or is empty.
         parts = re.split(r"\s+for\s+", text, flags=re.I)
         if len(parts) > 1 and parts[-1].strip():
             text, name = clean_item(" for ".join(parts[:-1])), clean_section(parts[-1])
-    target = find_section(sections, name) if name else None
+    target = find_section(sections, name, recipes=bool(section)) if name else None
     done = {"item": text, "section": (target["name"] if target else name) or None, "similar": [], "near": []}
     hit = find_item(sections, words(text), target) if (target or not name) else None
     if hit:
@@ -1653,7 +1718,7 @@ def tick_one(lines, spoken, target_name):
     """Removes the item that matches spoken: its status, the item and section, and a question to ask. The status
     is removed, missing, which (it's under several sections) or maybe (only items like it are there)."""
     _, sections = list_parts("\n".join(lines))
-    target = find_section(sections, target_name) if target_name else None
+    target = find_section(sections, target_name, recipes=True) if target_name else None
     found = locate(sections, spoken, target)
     if not found:
         near = guesses(sections, spoken, target)
@@ -1662,10 +1727,16 @@ def tick_one(lines, spoken, target_name):
                     "maybe": [redact(i["text"])[0] for _, i in near]}
         return {"status": "missing", "item": spoken, "section": None}
     if in_several(found):
-        return {"status": "which", "item": spoken, "section": None, "ask": which_one(found)}
+        if not all(s["name"] is None or s["recipe"] for s, _ in found):
+            return {"status": "which", "item": spoken, "section": None, "ask": which_one(found)}
+        # Onions for the chili and for the chowder: buying them is buying all of them.
+        for _, i in sorted(found, key=lambda f: -f[1]["line"]):
+            remove_item(lines, i["line"])
+        return {"status": "removed", "item": found[0][1]["text"], "section": None,
+                "gone": [(i["text"], s["name"]) for s, i in found]}
     s, i = found[0]
     remove_item(lines, i["line"])
-    return {"status": "removed", "item": i["text"], "section": s["name"]}
+    return {"status": "removed", "item": i["text"], "section": s["name"], "gone": [(i["text"], s["name"])]}
 
 
 def tick_off_list(agent, list="", item="", items=None, section="", dropped=False, with_items=False, message="",
@@ -1683,11 +1754,11 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
     name = ""
     if section:
         name = clean_section(section)
-        if not find_section(sections, name):
+        if not find_section(sections, name, recipes=True):
             return {"list": title, "path": p, "status": "missing", "items": [],
                     "message": f"{sentence(list_phrase(title))} has no {section} section."}
     done = [tick_one(lines, spoken, name) for spoken in wanted]
-    if len(wanted) == 1 and done[0]["status"] in ("missing", "maybe") and not name and find_section(sections, wanted[0]):
+    if len(wanted) == 1 and done[0]["status"] in ("missing", "maybe") and not name and find_section(sections, wanted[0], recipes=True):
         # "take Theo off the Christmas list": their section.
         return drop_section(agent, via, title, wanted[0], with_items, message)
     if len(wanted) == 1 and done[0]["status"] in ("missing", "maybe"):
@@ -1702,13 +1773,20 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
     if which:
         raise Refused(which[0])
     removed = [(d["item"], d["section"]) for d in done if d["status"] == "removed"]
+    gone = [g for d in done if d["status"] == "removed" for g in d["gone"]]
     # Only items like it: ask about the first, last, and count the others as not there.
     maybe = [d for d in done if d["status"] == "maybe"]
     missing = [d["item"] for d in done if d["status"] == "missing" or any(d is m for m in maybe[1:])]
     phrase = list_phrase(title)
     out = []
     if removed:
-        out.append(f"{'Took' if dropped else 'Ticked'} {spoken_join(redact(t)[0] for t, _ in removed)} off {phrase}.")
+        said = f"{'Took' if dropped else 'Ticked'} {spoken_join(plain_item(redact(t)[0]) for t, _ in removed)} off {phrase}"
+        several = [d["gone"] for d in done if d["status"] == "removed" and len(d["gone"]) > 1]
+        if len(removed) == 1 and several:
+            places = [s for _, s in several[0]]
+            said += (f", for {spoken_join(places)}" if all(places) else
+                     ", both of them" if len(places) == 2 else f", all {len(places)} of them")
+        out.append(said + ".")
     if missing:
         verb = "isn't" if len(missing) == 1 else "aren't"
         out.append(f"{sentence(spoken_join(missing))} {verb} on {'it' if removed else phrase}.")
@@ -1721,7 +1799,7 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
     if removed:
         result["item"], result["section"] = redact(removed[0][0])[0], removed[0][1]
         count_write(agent)
-        texts = [t for t, _ in removed]
+        texts = [t for t, _ in gone]
         verb = "Drop" if dropped else "Tick"
         subject = message or (f"{verb} {spoken_join(texts)} off {title}" if len(texts) <= 3 else
                               f"{verb} {len(texts)} items off {title}")
@@ -1732,7 +1810,8 @@ def tick_off_list(agent, list="", item="", items=None, section="", dropped=False
 
 def drop_section(agent, via, list, section, with_items, message):
     """Takes a section off a list. One with items still on it goes only with with_items: otherwise the answer is
-    a question."""
+    a question. A recipe's goes with its items without asking, since they come from the recipe; the answer
+    counts them rather than reading them out."""
     name = clean_section(section)
     p = find_list(list) if str(list).strip() else None
     if p is None:
@@ -1745,12 +1824,12 @@ def drop_section(agent, via, list, section, with_items, message):
     title = INDEX.meta(p)["title"]
     phrase = list_phrase(title)
     lines, sections = list_parts(read_text(p))
-    s = find_section(sections, name)
+    s = find_section(sections, name, recipes=True)
     if not s:
         return {"list": title, "path": p, "status": "missing", "items": [],
                 "message": f"{sentence(phrase)} has no {name} section."}
     still = [redact(i["text"])[0] for i in s["items"] if not i["done"]]
-    if still and not with_items:
+    if still and not with_items and not s["recipe"]:
         more = f" and {len(still) - 5} more" if len(still) > 5 else ""
         raise Refused(f"{s['name']} still has {spoken_join(still[:5])}{more} on {phrase}. "
                       f"Should I take {'that' if len(still) == 1 else 'those'} off too?")
@@ -1762,7 +1841,10 @@ def drop_section(agent, via, list, section, with_items, message):
                                                "Removed": [i["text"] for i in s["items"] if i["done"]]}))
     return {"list": title, "path": p, "status": "removed", "section": s["name"], "commit": commit_id,
             "items": [{"item": t, "status": "removed", "section": s["name"]} for t in still],
-            "message": f"Took {s['name']} off {phrase}" + (f", with {spoken_join(still)}" if still else "") + "."}
+            "message": f"Took {s['name']} off {phrase}" + (
+                "" if not still else
+                f", with {'the one thing' if len(still) == 1 else f'the {len(still)} things'} for it" if s["recipe"] else
+                f", with {spoken_join(still)}") + "."}
 
 
 def item_prefix(line):
@@ -1904,7 +1986,7 @@ def move_on_list(agent, list="", item="", to_section="", to_list="", message="",
     remove_item(src_lines, i["line"])
     dst_lines = src_lines if dst == src else list_parts(read_text(dst))[0]
     _, dst_sections = list_parts("\n".join(dst_lines))
-    target = find_section(dst_sections, name) if name else None
+    target = find_section(dst_sections, name, recipes=True) if name else None
     near = []
     shown = redact(text)[0]
     twin = find_item(dst_sections, words(text), target) if (target or not name) else None
@@ -2111,7 +2193,7 @@ def find_recipe(agent, query="", via=""):
                                   for i in rec["ingredients"]],
                       "trying": [redact(c["text"])[0] for c in open_tries(rec)]})
     if shown:
-        message = f"Found {spoken_join(r['title'] for r in shown)} in your recipes."
+        message = f"Found {spoken_join(dish(r['title']) for r in shown)} in your recipes."
     else:
         message = f"There's no recipe for {raw} in your notes."
     return {"query": raw, "recipes": shown, "message": message}
@@ -2276,6 +2358,47 @@ def scale_amount(text, factor):
     rest = a["rest"]
     # "4+" and "1 can, drained" keep their punctuation against the number.
     return out + rest if rest[:1] in ("+", ",", ";", ")") else " ".join(x for x in (out, rest) if x)
+
+
+# The units add_amounts can put together: each one's family, and how many of the family's smallest it is.
+UNIT_SIZES = {"tsp": ("us volume", 1), "tbsp": ("us volume", 3), "cup": ("us volume", 48), "pint": ("us volume", 96),
+              "quart": ("us volume", 192), "gallon": ("us volume", 768), "ml": ("metric volume", 1),
+              "l": ("metric volume", 1000), "oz": ("us weight", 1), "lb": ("us weight", 16),
+              "g": ("metric weight", 1), "kg": ("metric weight", 1000)}
+
+
+def add_amounts(amounts):
+    """What amounts come to, written for a cook: "½ cup" and "3 tbsp" are "11 tbsp", "1" and "2 large" are "3",
+    "1 lb" and "8 oz" are "1.5 lb". It's in the biggest of their units that comes out even. None when they don't
+    add up: one without a number, a range, or units of different kinds (cloves and tablespoons, grams and
+    pounds)."""
+    parsed = [parse_amount(a) if a else None for a in amounts]
+    if not parsed or any(a is None or a["hi"] is not None for a in parsed):
+        return None
+    units = {a["canonical"] for a in parsed}
+    if not units & UNIT_SIZES.keys():
+        if len(units) != 1:
+            return None
+        unit = units.pop()
+        q = sum(a["lo"] for a in parsed)
+        word = "" if not unit else UNITS[unit][2] if q <= 1 else UNITS[unit][3]
+        return " ".join(x for x in (fraction(q, "count"), word) if x)
+    if not units <= UNIT_SIZES.keys() or len({UNIT_SIZES[u][0] for u in units}) != 1:
+        return None
+    base = sum(a["lo"] * UNIT_SIZES[a["canonical"]][1] for a in parsed)
+    # As scale_amount does: teaspoons that make a tablespoon or more, in half tablespoons, are tablespoons, and
+    # tablespoons in quarter cups are cups.
+    steps = {"tbsp": (1, 2), "cup": (0.25, 4)}
+    rolled = steps.keys() - units if UNIT_SIZES[next(iter(units))][0] == "us volume" else set()
+    for unit in sorted(units | rolled, key=lambda u: -UNIT_SIZES[u][1]):
+        q = base / UNIT_SIZES[unit][1]
+        if unit in rolled and (q < steps[unit][0] or abs(q * steps[unit][1] - round(q * steps[unit][1])) > 1e-6):
+            continue
+        written = fraction(q, UNITS[unit][1])
+        if abs((number(written) or 0) - q) < 1e-6:
+            break
+    word = unit if unit in ABBREVIATIONS else UNITS[unit][2] if q <= 1 else UNITS[unit][3]
+    return f"{written} {word}"
 
 
 def spoken_amount(text):
@@ -2505,10 +2628,10 @@ def recipe_named(name, write=False):
         raise Refused(f"There's no recipe for {raw} in your notes.")
     best = [r for score, r in found if score == found[0][0]]
     if len(best) > 1:
-        raise Refused(f"Which recipe: {spoken_or(r['title'] for r in best[:4])}?")
+        raise Refused(f"Which recipe: {spoken_or(dish(r['title']) for r in best[:4])}?")
     r = best[0]
     if write and r["book"]:
-        raise Refused(f"{r['title']} is in {r['book']}. It needs a note of its own before I can change it.")
+        raise Refused(f"{dish(r['title'])} is in {r['book']}. It needs a note of its own before I can change it.")
     return r
 
 
@@ -2645,6 +2768,7 @@ def note_recipe_change(agent, recipe="", change="", ingredient="", amount="", me
         raise Refused("What should change next time?")
     refuse_secrets(" ".join((change, ingredient, amount)), "change")
     p, title = r["path"], r["title"]
+    name = dish(title)
     rec = parse_recipe(read_text(p))
     lines = rec["lines"]
     why = sentence(change.rstrip(".")) + "." if change else ""
@@ -2687,8 +2811,8 @@ def note_recipe_change(agent, recipe="", change="", ingredient="", amount="", me
     commit_id = save_list(agent, p, lines, subject, recipe_trailers(
         title, via, "note_recipe_change", agent, [line[2:]]))
     out = {"recipe": title, "path": p, "change": line[2:], "status": "replaced" if replace is not None else "added",
-           "message": (f"Changed what's next on {title}: {said}." if replace is not None else
-                       f"Next time on {title}: {said}.")}
+           "message": (f"Changed what's next on {name}: {said}." if replace is not None else
+                       f"Next time on {name}: {said}.")}
     if commit_id:
         out["commit"] = commit_id
     return out
@@ -2721,14 +2845,15 @@ def settle_recipe_change(agent, recipe="", verdict="", change="", message="", vi
     change = " ".join(text_arg(change, "change", 300, empty=True).split())
     message = optional_message(message)
     p, title = r["path"], r["title"]
+    name = dish(title)
     rec = parse_recipe(read_text(p))
     lines = rec["lines"]
     tries = open_tries(rec)
     if not tries:
-        raise Refused(f"There's nothing being tried on {title}.")
+        raise Refused(f"There's nothing being tried on {name}.")
     chosen = tries_meant(tries, change) if change else tries
     if not chosen or (len(chosen) > 1 and change.lower().strip(" .") not in ALL_WORDS):
-        raise Refused(f"Which change on {title}: {spoken_or(try_label(c) for c in chosen or tries)}?")
+        raise Refused(f"Which change on {name}: {spoken_or(try_label(c) for c in chosen or tries)}?")
     today = datetime.date.today().isoformat()
     said, by_hand, missing, trailers, additions = [], [], [], [], []
     # The Changes lines first, then amounts in place, then additions, which move the lines below them.
@@ -2772,9 +2897,9 @@ def settle_recipe_change(agent, recipe="", verdict="", change="", message="", vi
     count_write(agent)
     if verdict == "dropped":
         what = "the change" if len(said) == 1 else f"{len(said)} changes"
-        text = f"Dropped {what} on {title}: {spoken_join(said)}. The recipe stays as it was."
+        text = f"Dropped {what} on {name}: {spoken_join(said)}. The recipe stays as it was."
     else:
-        parts = [f"Kept on {title}: {spoken_join(said)}." if said else f"Kept on {title}."]
+        parts = [f"Kept on {name}: {spoken_join(said)}." if said else f"Kept on {name}."]
         if by_hand:
             parts.append(f"The steps need {spoken_join(by_hand)} put in by hand.")
         if missing:
@@ -2849,7 +2974,7 @@ def print_recipe(agent, recipe="", servings="", scale="", clean=False, via=""):
     r = recipe_named(recipe)
     clean = flag_arg(clean, "clean")
     rec = load_recipe(r)
-    factor, how, note = scale_arg(rec, r["title"], servings, scale)
+    factor, how, note = scale_arg(rec, dish(r["title"]), servings, scale)
     now = time.monotonic()
     while PRINTS and now - PRINTS[0] > 3600:
         PRINTS.popleft()
@@ -2870,60 +2995,97 @@ def print_recipe(agent, recipe="", servings="", scale="", clean=False, via=""):
     scaled = "" if not how else f" {how}" if how.startswith("for ") else f", {how},"
     return {"recipe": r["title"], "path": r["path"], "factor": card["factor"], "servings": card["servings"],
             "trying": card["trying"], "job": reply.get("job"), "pages": reply.get("pages"),
-            "message": f"Sent {r['title']}{scaled} to the printer{with_what}.{note}"}
+            "message": f"Sent {dish(r['title'])}{scaled} to the printer{with_what}.{note}"}
+
+
+def dish(title):
+    """A recipe as it's said, and as its section on a list is named: its title without " Recipe" (Enchiladas
+    Recipe is Enchiladas)."""
+    return re.sub(r"\s+recipe$", "", title, flags=re.I).strip() or title
+
+
+def recipe_link(r):
+    """The wiki-link to a recipe: its note, or its heading in a recipe book."""
+    note = posixpath.splitext(posixpath.basename(r["path"]))[0]
+    heading = " ".join(re.sub(r"[\[\]|#^]", " ", r["title"]).split())
+    return f"[[{note}#{heading}]]" if r["book"] else f"[[{note}]]"
 
 
 def add_recipe_to_list(agent, recipe="", servings="", scale="", list="", message="", via=""):
+    """Puts what a recipe needs on a list, Shopping unless another is named, scaled, under a section named for the
+    recipe with a link to it, so it's clear what each item is for. Each recipe has its own line for an onion,
+    with its own amount, even when another recipe or Justin has one on the list: a tick takes them all
+    (tick_one), and read_list adds them up. Adding the recipe again changes its section's amounts to the new
+    scale. The section goes once its last item does (emptied_recipe_sections). The answer names the recipe, not
+    its items: a recipe's worth, said aloud, is too long."""
     via = list_via(agent, via)
     r = recipe_named(recipe)
     message = optional_message(message)
     rec = load_recipe(r)
-    factor, how, note = scale_arg(rec, r["title"], servings, scale)
+    factor, how, note = scale_arg(rec, dish(r["title"]), servings, scale)
     p = find_list(list) if str(list).strip() else find_list("shopping")
-    meta = INDEX.meta(p)
-    title = meta["title"]
-    lines, _ = list_parts(read_text(p))
+    title = INDEX.meta(p)["title"]
+    lines, sections = list_parts(read_text(p))
+    name = dish(r["title"])
+    target = find_section(sections, name)
+    own = target["items"] if target else []
     staples = [words(s) for s in STAPLES]
-    left_off, done = [], []
+    left_off, wanted = [], {}
     for i in with_tries(rec):
-        name = " ".join(i["name"].split())
-        if not name:
+        item = " ".join(i["name"].split())
+        if not item:
             continue
-        if any(same(words(name), s) for s in staples):
-            left_off.append(name.lower())
+        if any(same(words(item), s) for s in staples):
+            left_off.append(item.lower())
             continue
-        amount = scale_amount(i["amount"], factor)
-        item = f"{name} ({amount})" if amount and parse_amount(amount) else name
-        done.append(add_one(lines, True, item, ""))
-    changed = [d["item"] for d in done if d["status"] in ("added", "back")]
-    already = [d["item"] for d in done if d["status"] == "already"]
-    phrase = list_phrase(title)
-    plain = lambda t: re.sub(r"\s*\([^()]*\)$", "", t)  # noqa: E731 - the item without its amount, to say it
-    head = r["title"] + (f", {how}," if how else "")
-    if not done:
-        text = f"Everything {r['title']} needs is a staple, so nothing went on {phrase}."
-    elif not changed:
-        text = f"Everything for {head} is already on {phrase}."
-    elif len(changed) <= 3:
-        text = f"Added {spoken_join(plain(c) for c in changed)} for {head} to {phrase}."
-    else:
-        text = f"Added {len(changed)} things for {head} to {phrase}."
-    if left_off and changed:
-        text += f" Left off {spoken_join(left_off)}."
-    if already and changed:
-        one = len(already) == 1
-        if len(already) <= 3:
-            text += f" {sentence(spoken_join(plain(a) for a in already))} {'was' if one else 'were'} already there."
+        key = next((k for k in wanted if same(words(item), words(k))), item)
+        wanted.setdefault(key, []).append(scale_amount(i["amount"], factor))
+    done, new = [], []
+    for item, amounts in wanted.items():
+        # Garlic in the sauce and in the topping is one line: what they come to, or the first when they don't add up.
+        amount = (add_amounts(amounts) if len(amounts) > 1 else None) or amounts[0]
+        text = clean_item(f"{item} ({amount})" if amount and parse_amount(amount) else item)
+        hit = next((i for i in own if same(words(text), words(i["text"]))), None)
+        if not hit:
+            new.append(text)
+            done.append({"item": text, "status": "added", "section": name})
+        elif hit["done"] or hit["text"] != text:
+            # Ticked in Obsidian and not swept out yet goes back on; a new scale changes the amount.
+            lines[hit["line"]] = re.sub(r"\[[xX]\]", "[ ]", item_prefix(lines[hit["line"]]), count=1) + text
+            done.append({"item": text, "status": "back" if hit["done"] else "updated", "section": name,
+                         "was": hit["text"]})
         else:
-            text += f" The other {len(already)} were already there."
-    out = {"recipe": r["title"], "list": title, "path": p, "factor": round(factor, 4), "left_off": left_off,
-           "items": [{k: d[k] for k in ("item", "status")} for d in done], "message": text + note,
-           "status": "added" if changed else "already"}
-    if changed:
+            done.append({"item": text, "status": "already", "section": name})
+    made = []
+    if new:
+        block = [f"- [ ] {t}" for t in new]
+        if target:
+            insert_item(lines, target, block)
+        else:
+            add_section(lines, name, [recipe_link(r), "", *block])
+            made = [name]
+    added = [d["item"] for d in done if d["status"] in ("added", "back")]
+    updated = [f"{d['was']} -> {d['item']}" for d in done if d["status"] == "updated"]
+    phrase = list_phrase(title)
+    scaled = "" if not how else f" {how}" if how.startswith("for ") else f", {how},"
+    if not done:
+        text = f"Everything {name} needs is a staple, so nothing went on {phrase}."
+    elif added:
+        text = f"Added the {name} ingredients{scaled} to {phrase}."
+    elif updated:
+        text = f"Updated the {name} ingredients{scaled} on {phrase}."
+    else:
+        text = f"Everything for {name}{scaled} is already on {phrase}."
+    out = {"recipe": r["title"], "list": title, "path": p, "section": name, "factor": round(factor, 4),
+           "left_off": left_off, "items": [{k: d[k] for k in ("item", "status", "section")} for d in done],
+           "message": text + note, "status": "added" if added else "updated" if updated else "already"}
+    if added or updated:
         count_write(agent)
-        subject = message or f"Add {r['title']}'s ingredients to {title}"
+        subject = message or (f"Add {r['title']}'s ingredients to {title}" if added else
+                              f"Update {r['title']}'s ingredients on {title}")
         out["commit"] = save_list(agent, p, lines, subject, list_trailers(
-            title, via, "add_recipe_to_list", agent, Recipe=[r["title"]], Added=changed))
+            title, via, "add_recipe_to_list", agent, Recipe=[r["title"]], **{"Added-section": made},
+            Added=added, Changed=updated))
     return out
 
 
@@ -3033,6 +3195,7 @@ def sweep_lists():
             continue
         for i in sorted(done, key=lambda i: -i["line"]):
             remove_item(lines, i["line"])
+        emptied_recipe_sections(lines)
         touch_updated(lines)
         write_text(p, "\n".join(lines) + ("" if lines[-1:] == [""] else "\n"))
         title = m["title"]

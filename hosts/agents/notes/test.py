@@ -596,6 +596,30 @@ for amount, want in [("3 tbsp", "3 tablespoons"), ("½ cup", "half a cup"), ("1�
     check(f"{amount} is said {want}", notes.spoken_amount(amount) == want)
 check("a list item's amount in a paren doesn't count when matching",
       notes.same(W("Thick cut bacon (2 lb)"), W("thick cut bacon")))
+check("a recipe is said, and its section named, without Recipe", notes.dish("Enchiladas Recipe") == "Enchiladas"
+      and notes.dish("Garlic Noodles") == "Garlic Noodles" and notes.dish("Recipe") == "Recipe")
+check("  ...and linked to its note, or to its heading in a recipe book",
+      notes.recipe_link({"path": "03. Notes/Enchiladas Recipe.md", "title": "Enchiladas Recipe", "book": None})
+      == "[[Enchiladas Recipe]]"
+      and notes.recipe_link({"path": "Recipe Book.md", "title": "Chili [hot]", "book": "Recipe Book"})
+      == "[[Recipe Book#Chili hot]]")
+for amounts, total in [(["1", "2 large"], "3"), (["½ cup", "3 tbsp"], "11 tbsp"), (["2 tbsp", "2 tbsp"], "¼ cup"),
+                       (["1 tsp", "2 tsp"], "1 tbsp"), (["1 lb", "8 oz"], "1.5 lb"), (["1 can", "2 cans, drained"], "3 cans"),
+                       (["200 g", "1 lb"], None), (["2 cloves", "1 tbsp"], None), (["1-2", "1"], None),
+                       (["to taste", "1"], None)]:
+    check(f"{' and '.join(amounts)} come to {total}", notes.add_amounts(amounts) == total)
+recipe_parts = notes.list_parts("# Shopping\n\n## Clam Bake\n\n- [ ] Clams\n\n## Clam Chowder\n\n[[Clam Chowder]]\n\n"
+                                "- [ ] Onion (2 large)\n")[1]
+check("a section with a link under its heading is a recipe's, and found by part of its name",
+      recipe_parts[2]["recipe"] == "[[Clam Chowder]]" and recipe_parts[1]["recipe"] is None
+      and notes.find_section(recipe_parts, "the chowder", recipes=True)["name"] == "Clam Chowder"
+      and notes.find_section(recipe_parts, "the chowder") is None
+      and notes.find_section(recipe_parts, "the bake", recipes=True) is None)
+emptied = "# Shopping\n\n- [ ] Milk\n\n## Chili\n\n[[Recipe Book#Chili]]\n\n## Sam\n\n## Tacos\n\n[[Tacos]]\n\n- [x] Cod\n"
+emptied_lines = emptied.split("\n")
+check("an emptied recipe section goes, but not one with a ticked item still in it, nor another section",
+      notes.emptied_recipe_sections(emptied_lines) == ["Chili"] and "\n".join(emptied_lines)
+      == "# Shopping\n\n- [ ] Milk\n\n## Sam\n\n## Tacos\n\n[[Tacos]]\n\n- [x] Cod\n")
 NOODLES = VAULT / "Recipes" / "Garlic Noodles.md"
 NOODLES.write_text("---\ntags: [recipe]\nservings: 4\ntime: 25 min\nupdated: 2026-01-01\n---\n# Garlic Noodles\n\n"
                    "## Ingredients\n\n- noodles - 1 lb\n- butter (4 tbsp)\n- garlic - 8 cloves\n- 2 tbsp soy sauce\n"
@@ -637,18 +661,30 @@ found = ok(call("find_recipe", query="garlic noodles"))["recipes"][0]
 check("find_recipe gives a recipe's servings and amounts too", found["servings"] == 4
       and {"name": "garlic", "amount": "8 cloves"} in found["amounts"] and found["trying"] == [])
 
+ok(call("add_to_list", list="shopping", item="scallions"))
 shop = ok(call("add_recipe_to_list", recipe="the garlic noodles", servings="8"))
 text = SHOP.read_text()
 check("add_recipe_to_list adds the ingredients to Shopping, scaled, in one commit", shop and shop["status"] == "added"
       and all(f"- [ ] {x}" in text for x in ("Noodles (2 lb)", "Butter (½ cup)", "Garlic (16 cloves)",
-                                             "Soy sauce (¼ cup)", "Scallions (4)"))
-      and git("log", "-1", "--format=%b").startswith("List: Shopping\nRecipe: Garlic Noodles\nAdded: Noodles (2 lb)"))
-check("  ...leaving off the staples, and saying so", "Salt" not in text and "Olive oil" not in text
+                                             "Soy sauce (¼ cup)"))
+      and git("log", "-1", "--format=%b").startswith(
+          "List: Shopping\nRecipe: Garlic Noodles\nAdded-section: Garlic Noodles\nAdded: Noodles (2 lb)"))
+check("  ...under a section for the recipe, with a link to it", shop["section"] == "Garlic Noodles"
+      and "\n\n## Garlic Noodles\n\n[[Garlic Noodles]]\n\n- [ ] Noodles (2 lb)\n- [ ] Butter (½ cup)\n" in text)
+check("  ...with its own line for what's on the list already, for something else",
+      "- [ ] Scallions\n" in text.split("## Garlic Noodles")[0] and "- [ ] Scallions (4)\n" in text.split("## Garlic Noodles")[1])
+check("  ...and the staples off, saying only the recipe", "Salt" not in text and "Olive oil" not in text
       and shop["left_off"] == ["salt", "olive oil"]
-      and shop["message"] == "Added 6 things for Garlic Noodles, for 8, to the Shopping list. Left off salt and olive oil.")
+      and shop["message"] == "Added the Garlic Noodles ingredients for 8 to the Shopping list.")
 again = ok(call("add_recipe_to_list", recipe="garlic noodles", scale="double"))
 check("  ...and adding them again changes nothing", again["status"] == "already" and "commit" not in again
       and again["message"] == "Everything for Garlic Noodles, doubled, is already on the Shopping list.")
+as_written = ok(call("add_recipe_to_list", recipe="garlic noodles"))
+text = SHOP.read_text()
+check("  ...but at another scale changes its amounts", as_written["status"] == "updated"
+      and as_written["message"] == "Updated the Garlic Noodles ingredients on the Shopping list."
+      and "- [ ] Noodles (1 lb)\n" in text and "Noodles (2 lb)" not in text and text.count("## Garlic Noodles") == 1
+      and "Changed: Noodles (2 lb) -> Noodles (1 lb)" in git("log", "-1", "--format=%b"))
 check("a recipe in Recipe Book is read, but not changed", call("note_recipe_change", recipe="chili", change="more beans")
       .get("error") == "Chili is in Recipe Book. It needs a note of its own before I can change it.")
 check("an ingredient with no amount asks how much", call("note_recipe_change", recipe="garlic noodles",
@@ -690,9 +726,51 @@ tried = ok(call("find_recipe", query="garlic noodles"))["recipes"][0]["trying"]
 check("find_recipe gives the open tries", len(tried) == 3)
 
 lime_shop = ok(call("add_recipe_to_list", recipe="garlic noodles", servings="8"))
-check("shopping for a recipe includes what's being tried", lime_shop["status"] == "added"
-      and "- [ ] Lime juice (2 tbsp)" in SHOP.read_text() and "- [ ] Garlic (20 cloves)" not in SHOP.read_text()
-      and lime_shop["message"].startswith("Added Lime juice for Garlic Noodles, for 8, to the Shopping list."))
+noodles = lambda: SHOP.read_text().split("## Garlic Noodles")[1].split("\n## ")[0]  # noqa: E731
+check("shopping for a recipe includes what's being tried, in the recipe's section", lime_shop["status"] == "added"
+      and "- [ ] Lime juice (2 tbsp)" in noodles() and "- [ ] Garlic (20 cloves)\n" in noodles()
+      and "- [ ] Noodles (2 lb)\n" in noodles() and SHOP.read_text().count("## Garlic Noodles") == 1
+      and "Changed: Garlic (8 cloves) -> Garlic (20 cloves)" in git("log", "-1", "--format=%b")
+      and lime_shop["message"] == "Added the Garlic Noodles ingredients for 8 to the Shopping list.")
+cheese = ok(call("add_to_list", list="shopping", item="parmesan", section="the noodles"))
+check("a list without sections still takes an item into a recipe's, named in part", cheese["message"]
+      == "Added Parmesan to the Shopping list, under Garlic Noodles." and "- [ ] Parmesan\n" in noodles())
+BREAD = VAULT / "Recipes" / "Garlic Bread Recipe.md"
+BREAD.write_text("---\ntags: [recipe]\nservings: 4\nupdated: 2026-01-01\n---\n# Garlic Bread Recipe\n\n## Ingredients\n\n"
+                 "- bread - 1 loaf\n- garlic - 4 cloves\n- butter - 2 tbsp\n\n### Topping\n\n- butter - 1 tbsp\n"
+                 "- parmesan - 2 tbsp\n\n## Steps\n\n1. Spread it on and bake.\n")
+bread = ok(call("add_recipe_to_list", recipe="garlic bread"))
+text = SHOP.read_text()
+check("a second recipe gets its own lines for what the first has too", bread["status"] == "added"
+      and bread["message"] == "Added the Garlic Bread ingredients to the Shopping list."
+      and "\n## Garlic Bread\n\n[[Garlic Bread Recipe]]\n\n- [ ] Bread (1 loaf)\n- [ ] Garlic (4 cloves)\n" in text
+      and "- [ ] Garlic (20 cloves)\n" in noodles())
+check("  ...with an ingredient it has twice as one line, added up", "- [ ] Butter (3 tbsp)\n" in text
+      and text.count("Butter (") == 2)
+check("how much is needed adds it up, recipe by recipe", ok(call("read_list", list="shopping", item="butter"))["message"]
+      == "Yes, Butter is on the Shopping list twice: half a cup for Garlic Noodles and 3 tablespoons for Garlic Bread, "
+         "11 tablespoons in all.")
+check("  ...with no list named too", ok(call("read_list", item="garlic"))["message"]
+      == "Yes, Garlic is on the Shopping list twice: 20 cloves for Garlic Noodles and 4 cloves for Garlic Bread, "
+         "24 cloves in all.")
+check("  ...and gives no sum when one has no amount", ok(call("read_list", list="shopping", item="parmesan"))["message"]
+      == "Yes, Parmesan is on the Shopping list twice: one with no amount for Garlic Noodles and 2 tablespoons for "
+         "Garlic Bread.")
+got = ok(call("tick_off_list", list="shopping", item="butter"))
+check("a tick takes an item off every recipe that has it, without asking which",
+      got["message"] == "Ticked Butter off the Shopping list, for Garlic Noodles and Garlic Bread."
+      and "Butter" not in SHOP.read_text()
+      and "Removed: Butter (½ cup)\nRemoved: Butter (3 tbsp)" in git("log", "-1", "--format=%b"))
+check("  ...and off the list itself", ok(call("tick_off_list", item="scallions"))["message"]
+      == "Ticked Scallions off the Shopping list, both of them." and "Scallions" not in SHOP.read_text())
+gone = ok(call("tick_off_list", list="shopping", item="the garlic bread"))
+check("taking a recipe off takes its items, without asking, and leaves the other recipes'", gone["message"]
+      == "Took Garlic Bread off the Shopping list, with the 3 things for it." and "Garlic Bread" not in SHOP.read_text()
+      and "- [ ] Garlic (20 cloves)\n" in noodles())
+bought = [line[6:] for line in noodles().split("\n") if line.startswith("- [ ] ")]
+got = ok(call("tick_off_list", list="shopping", items=bought))
+check("ticking off a recipe's last item takes its section off too", got["status"] == "removed"
+      and "Garlic Noodles" not in SHOP.read_text())
 
 sent = ok(call("print_recipe", recipe="garlic noodles"))
 card = printed[-1]

@@ -225,8 +225,9 @@ script:
   read_list:
     alias: What's on a list
     description: >-
-      Reads one of Justin's lists, by section, or says whether an item is on it. With no list it gives every
-      list and its sections, or, with an item, which lists have that item. Use it rather than guessing.
+      Reads one of Justin's lists, by section, or says whether an item is on it, and how much of it he needs
+      when several recipes on the list need some. With no list it gives every list and its sections, or, with an
+      item, which lists have that item. Use it rather than guessing.
     mode: parallel
     fields:
       list:
@@ -469,8 +470,9 @@ script:
     alias: Add a recipe to a list
     description: >-
       Adds everything one of Justin's recipes needs to a list, Shopping unless he names another, in one call. It
-      leaves off salt, pepper, oil and water, and what's on the list already, and can scale the recipe first. It
-      says what it added, or that he has no such recipe.
+      leaves off salt, pepper, oil and water, and what's on the list already, and can scale the recipe first. The
+      items go under a section named for the recipe. Its say names the recipe, not each item, or says he has no
+      such recipe.
     mode: parallel
     fields:
       recipe:

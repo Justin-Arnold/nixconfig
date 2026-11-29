@@ -243,6 +243,12 @@ def shopping(*items):
     return "Shopping", note("Shopping", "\n".join(f"- [ ] {i}" for i in items), flat=True, aliases="Groceries")
 
 
+# Shopping with two recipes on it, as add_recipe_to_list leaves it, both needing onions.
+TWO_RECIPES = ("Shopping", note("Shopping", "- [ ] Milk\n\n## Chili\n\n[[Chili]]\n\n- [ ] Onion (2)\n- [ ] Ground beef (1 lb)\n\n"
+                                "## Corn Chowder\n\n[[Corn Chowder]]\n\n- [ ] Onion (1 large)\n- [ ] Bacon (4 slices)\n"
+                                "- [ ] Corn (3 cups)", flat=True, aliases="Groceries"))
+
+
 def xmas(body, title="Christmas Shopping"):
     return title, note(title, body)
 
@@ -411,11 +417,17 @@ def check_tacos(v, said, after, calls):
     return problems
 
 
+def read_out(said, *ingredients):
+    """What's wrong when the answer reads a recipe's ingredients out, which is long said aloud: it names two."""
+    named = [w for w in ingredients if w in said[-1].lower()]
+    return [f"it read out the ingredients ({', '.join(named)})"] if len(named) > 1 else []
+
+
 def check_recipe(v, said, after, calls):
     problems = [] if has(v.items("Shopping"), "cod", "tortilla", "lime") else [f"Shopping has {v.items('Shopping')}"]
     if "fish tacos" not in " ".join(said).lower():
         problems.append("it didn't say which recipe it used")
-    return problems
+    return problems + read_out(said, "cod", "tortilla", "lime", "cabbage")
 
 
 def recipe_text(v, title):
@@ -429,7 +441,11 @@ def check_recipe_shop(v, said, after, calls):
         problems.append(f"it added a staple: {items}")
     if not any(c["tool"] == "add_recipe_to_list" for c in calls):
         problems.append("it didn't use add_recipe_to_list")
-    return problems
+    elif not has(v.section("Shopping", "Corn Chowder") or [], "bacon", "potatoes"):
+        problems.append(f"the items aren't under Corn Chowder: {v.sections('Shopping')}")
+    if "chowder" not in said[-1].lower():
+        problems.append("it didn't name the recipe")
+    return problems + read_out(said, "bacon", "onion", "garlic", "potato")
 
 
 def check_try(title, line, unchanged):
@@ -459,6 +475,30 @@ def check_printed(v, said, after, calls):
     if not card["trying"]:
         problems.append("the print left out what's being tried")
     return problems
+
+
+def check_onions(v, said, after, calls):
+    """Both recipes' onions are ticked off, without a question, and the rest stays."""
+    problems = [f"Shopping has {v.items('Shopping')}"] if has(v.items("Shopping"), "onion") else []
+    if not has(v.items("Shopping"), "milk", "ground beef", "bacon", "corn"):
+        problems.append(f"more went: {v.items('Shopping')}")
+    if asked(said[0]):
+        problems.append("it asked which onion")
+    return problems
+
+
+def check_how_many(v, said, after, calls):
+    problems = [] if re.search(r"\b(3|three)\b", said[-1], re.I) else [f"it didn't say 3 in all: {said[-1]!r}"]
+    if v.git("rev-list", "--count", "HEAD").strip() != "1":
+        problems.append("asking changed something")
+    return problems
+
+
+def check_drop_recipe(v, said, after, calls):
+    problems = [] if v.section("Shopping", "corn chowder") is None else ["Corn Chowder is still there"]
+    if not has(v.section("Shopping", "chili") or [], "onion", "ground beef") or not has(v.items("Shopping"), "milk"):
+        problems.append(f"more went: {v.sections('Shopping')}")
+    return problems + read_out(said, "bacon", "onion", "cups")
 
 
 def check_read(v, said, after, calls):
@@ -525,6 +565,9 @@ CASES = {
     "recipe-print": (seed(shopping("Milk"), extra={**RECIPES, "Recipes/Basil Fried Rice.md": fried_rice(
         "- try 2026-11-20: thai basil 2 tbsp → 3 tbsp. Needed more basil flavor.")}),
                      ["print the fried rice recipe for 6"], check_printed),
+    "got-onions": (seed(TWO_RECIPES), ["I got the onions"], check_onions),
+    "how-many": (seed(TWO_RECIPES), ["how many onions do I need"], check_how_many),
+    "drop-recipe": (seed(TWO_RECIPES), ["take the chowder off the shopping list"], check_drop_recipe),
     "read": (seed(shopping("Milk"), xmas("## Mom\n\n- [ ] Necklace\n\n## Theo\n\n- [ ] Book")),
              ["what's on the christmas list"], check_read),
     "rename-list": (seed(shopping(), xmas("## Mom\n\n- [ ] Necklace")), ["rename the christmas list to christmas 2026"],
