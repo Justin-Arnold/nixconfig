@@ -75,9 +75,11 @@ hl = setmetatable({
 -- The generated scene binds, as `scene binds` writes them.
 local scene_file = "/etc/xdg/scene/hyprland.lua"
 local scene_binds = [[hl.bind("SUPER + ALT + S", hl.dsp.exec_cmd("scene save --notify"), { description = 'Scene: Save snapshot' })]]
+-- The soundboard command, present where roles.soundboard is on.
+local soundboard_cmd = "/run/current-system/sw/bin/soundboard"
 local real_open, real_dofile = io.open, dofile
 io.open = function(path, ...)
-    if path == scene_file then return { close = function() end } end
+    if path == scene_file or path == soundboard_cmd then return { close = function() end } end
     return real_open(path, ...)
 end
 dofile = function(path)
@@ -130,6 +132,9 @@ check("binds with more modifiers come in their own sections",
       super:find("\n%+ Ctrl\n") and super:find("\n%+ Shift\n") and super:find("\n%+ Alt\n")
       and super:find("\n%+ Ctrl\n") < super:find("\n%+ Shift\n"), super)
 check("generated scene binds are listed", has_line(super, "S  →  Scene: Save snapshot"), super)
+check("the soundboard clips share a line, and stopping has its own",
+      has_line(super, "F1 F2 F3 F4 F5 F6 F7 F8 F9  →  Play soundboard clip")
+      and has_line(super, "F10  →  Stop soundboard clip"), super)
 
 local ctrl = hotkeys.hint_text({ super = true, ctrl = true })
 check("adding Ctrl narrows the list to binds that build on Super + Ctrl",

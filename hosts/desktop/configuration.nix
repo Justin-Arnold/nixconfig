@@ -62,6 +62,13 @@
     pulse.enable = true;
   };
 
+  # Clips on Super + F1 … F9, into the "Mic + Soundboard" input for game chat
+  # (modules/roles/soundboard.nix). The mic is the Scarlett's input 1.
+  roles.soundboard = {
+    enable = true;
+    mic = "alsa_input.usb-Focusrite_Scarlett_Solo_4th_Gen_S1U6GUK3685B79-00.HiFi__Mic1__source";
+  };
+
   ##############################################################
   ## Steam
   ##############################################################

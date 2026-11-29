@@ -1,5 +1,5 @@
 { home-manager, pkgs, inputs, lib, sops-nix, zen-browser, config, ... }: {
-  imports = [ home-manager.nixosModules.home-manager ./desktopEnvironments ./apps ../../roles/text-expansion ../../roles/scene ];
+  imports = [ home-manager.nixosModules.home-manager ./desktopEnvironments ./apps ../../roles/text-expansion ../../roles/scene ../../roles/soundboard.nix ];
 
   system.stateVersion = config.systemProfile.stateVersion;
 
