@@ -69,10 +69,17 @@ let
       };
       log = "${state}/beets/import.log";
     };
+    # beets docks every match by a "data source" penalty (0.5) when more than
+    # one metadata source is loaded and the file has none recorded yet.
+    # chroma (AcoustID) counts as a second source, so perfect matches of new
+    # downloads scored 88.9% and missed the bar. Zero for MusicBrainz, which
+    # is where every match comes from.
+    musicbrainz.data_source_mismatch_penalty = 0;
     match = {
-      # Quiet imports only take strong matches; beets' default bar (0.04)
-      # leaves most Soulseek downloads unmatched.
-      strong_rec_thresh = 0.10;
+      # beets' default bar for quiet imports. On the first backlog
+      # (2026-11-29), every real match was within it (97.8 to 100%), and
+      # what fell short was rightly left for review.
+      strong_rec_thresh = 0.04;
       preferred = {
         countries = [ "US" "GB|UK" "XW" ];
         media = [ "Digital Media|File" "CD" ];
