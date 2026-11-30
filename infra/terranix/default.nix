@@ -26,6 +26,7 @@ in
   automation = proxmox ./hosts/automation.nix // { hostAgeKey = true; };
   cglt-previews = proxmox ./hosts/cglt-previews.nix // { hostAgeKey = true; };
   forge = proxmox ./hosts/forge.nix // { hostAgeKey = true; };
+  music = proxmox ./hosts/music.nix // { hostAgeKey = true; };
   home-assistant = proxmox ./hosts/home-assistant.nix // { os = "haos"; };
 
   lab118-services = {
