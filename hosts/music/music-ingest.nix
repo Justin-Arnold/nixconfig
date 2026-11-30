@@ -135,6 +135,7 @@ let
   };
 
   musicBeet = pkgs.writeShellScriptBin "music-beet" ''
+    export BEETSDIR=${state}/beets
     exec ${pkgs.util-linux}/bin/flock ${state}/beets/lock ${cfg.beets}/bin/beet -c ${beetsConfig} "$@"
   '';
 
@@ -149,6 +150,9 @@ let
       BEET = "${cfg.beets}/bin/beet";
       BEETS_CONFIG = "${beetsConfig}";
       BEETS_INDEX_CONFIG = "${indexConfig}";
+      # beets makes its own config folder even when given -c, by default
+      # under ~/.config, which the sandbox keeps read-only.
+      BEETSDIR = "${state}/beets";
       SETTLE_MINUTES = toString cfg.settleMinutes;
       EXPLO_UNIT = "podman-explo.service";
       NAVIDROME_URL = "http://127.0.0.1:${toString facts.navidromePort}";

@@ -25,11 +25,22 @@ in
 {
   sops.secrets."slskd/env" = { };
 
+  # nixpkgs' module names these folders in the unit's sandbox
+  # (ReadWritePaths) but doesn't make them, and the unit won't start
+  # without them. music-ingest, as root, takes files out of downloads.
+  systemd.tmpfiles.rules = [
+    "d /var/lib/slskd/downloads 0750 slskd slskd - -"
+    "d /var/lib/slskd/incomplete 0750 slskd slskd - -"
+  ];
+
   services.slskd = {
     enable = true;
     environmentFile = config.sops.secrets."slskd/env".path;
     settings = {
-      instance_name = "music";
+      # The controller only accepts agents listed in its own config, by
+      # this name, with the secret in slskd/env. The old agent on VM 120
+      # was "agent", so this one takes over its entry.
+      instance_name = "agent";
       directories = {
         downloads = "/var/lib/slskd/downloads";
         incomplete = "/var/lib/slskd/incomplete";

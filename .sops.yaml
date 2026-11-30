@@ -48,6 +48,11 @@ forge_recipients: &forge_recipients
   - age1qzzgzhesj8yx5qpt9f62g0snkh479c62p0cwafg5vmyu3hkhgdmsus47eh # forge host
   - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
 
+# Same arrangement for music.
+music_recipients: &music_recipients
+  - age1w2cs73hu2y2eskte2qk7u2w9jufkxycf7nv42rd9c7s38k0ss34qyu6aqm # music host
+  - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
+
 creation_rules:
   - path_regex: ^secrets/hosts/lab118-services\.ya?ml$
     key_groups:
@@ -76,6 +81,9 @@ creation_rules:
   - path_regex: ^secrets/hosts/forge\.ya?ml$
     key_groups:
       - age: *forge_recipients
+  - path_regex: ^secrets/hosts/music\.ya?ml$
+    key_groups:
+      - age: *music_recipients
   - path_regex: ^secrets/.*\.ya?ml$
     key_groups:
       - age: *age_recipients
