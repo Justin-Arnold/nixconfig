@@ -23,7 +23,8 @@ let
   facts = import ./facts.nix;
 in
 {
-  sops.secrets."slskd/env" = { };
+  # A changed env file restarts slskd, so new credentials take effect.
+  sops.secrets."slskd/env".restartUnits = [ "slskd.service" ];
 
   # nixpkgs' module names these folders in the unit's sandbox
   # (ReadWritePaths) but doesn't make them, and the unit won't start

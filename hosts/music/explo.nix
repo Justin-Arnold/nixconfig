@@ -11,6 +11,11 @@
 # 02. Areas/Homelab/Services/Explo.md, and SYSTEM_URL must be
 # http://127.0.0.1:4533 here.
 #
+# Its HTTP_RECEIVER is the Kuma push monitor `JOB / explo`
+# (intake.lab118.xyz): Explo posts to it on every run, so a night without a
+# run turns the monitor down. Its web UI isn't checked; a run that never
+# happens is what went unnoticed before.
+#
 # Its schedules are the per-playlist ones in that file, which pass
 # --playlist. CRON_SCHEDULE mustn't be set: on v1.2.0 its job runs without
 # --playlist, tries to start a second web UI and stops (Explo issue #176).
@@ -27,7 +32,8 @@ let
   request = "/var/lib/music-ingest/explo-rebuild.request";
 in
 {
-  sops.secrets."explo/env" = { };
+  # A changed env file restarts the container, so new settings take effect.
+  sops.secrets."explo/env".restartUnits = [ "podman-explo.service" ];
 
   virtualisation.podman.enable = true;
   # Containers on podman's bridge would need its DNS on port 53 there.
