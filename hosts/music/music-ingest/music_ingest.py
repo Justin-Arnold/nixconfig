@@ -259,10 +259,26 @@ def sound(path):
     return result.returncode == 0 and (path.suffix.lower() == ".flac" or result.stdout.strip() not in ("", "N/A"))
 
 
+def copy_plain(src, dest):
+    """Copy a file's contents and times, not its permissions.
+
+    shutil's default copy2 also copies the mode, and on the NAS's dataset,
+    which has an NFSv4 ACL, any chmod is refused, so the move would fail
+    halfway. New files there take their permissions from the ACL.
+    """
+    shutil.copyfile(src, dest)
+    try:
+        st = os.stat(src)
+        os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError:
+        pass
+    return dest
+
+
 def move(src, dest):
     dest = free_path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(dest))
+    shutil.move(str(src), str(dest), copy_function=copy_plain)
     return dest
 
 

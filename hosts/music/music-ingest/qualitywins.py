@@ -208,7 +208,14 @@ class QualityWins(BeetsPlugin):
         stamp = datetime.date.today().isoformat()
         dest = free_path(os.path.join(replaced, stamp, rel))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copy2(path, dest)
+        # Contents and times only: the NAS refuses chmod on its ACL
+        # dataset, so copy2 (which copies the mode) would fail there.
+        shutil.copyfile(path, dest)
+        try:
+            st = os.stat(path)
+            os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
         self.saved.add(path)
         self.decide("replaced", path, "a better copy came in", moved_to=dest)
 

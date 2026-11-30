@@ -180,6 +180,32 @@ class Ingest(unittest.TestCase):
         self.assertEqual(ingest.leftover_reason(f"{base}/singles/y/b.flac", entries, decided), "skipped")
         self.assertEqual(ingest.leftover_reason(f"{base}/albums/Unknown Two/01.flac", entries, []), "unmatched")
 
+    def test_move_without_chmod(self):
+        """Across filesystems, a move must work where chmod is refused (the
+        NAS's ACL dataset), and keep the file's mtime."""
+        real_chmod, real_copystat = os.chmod, ingest.shutil.copystat
+
+        def refuse(*args, **kwargs):
+            raise PermissionError(1, "Operation not permitted")
+
+        real_rename = os.rename
+        def cross_device(src, dst, *args, **kwargs):
+            raise OSError(18, "Invalid cross-device link")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp, "in", "a.flac")
+            src.parent.mkdir()
+            src.write_bytes(b"audio")
+            os.utime(src, (1_000_000, 1_000_000))
+            os.chmod, ingest.shutil.copystat, os.rename = refuse, refuse, cross_device
+            try:
+                dest = ingest.move(src, pathlib.Path(tmp, "out", "a.flac"))
+            finally:
+                os.chmod, ingest.shutil.copystat, os.rename = real_chmod, real_copystat, real_rename
+            self.assertEqual(dest.read_bytes(), b"audio")
+            self.assertFalse(src.exists())
+            self.assertEqual(int(dest.stat().st_mtime), 1_000_000)
+
     def test_free_path_and_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp, "a.flac")
