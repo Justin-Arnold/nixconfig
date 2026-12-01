@@ -4,9 +4,9 @@
 # plus Node-RED for UI-managed intake flows. Alerta's push plugin kicks the
 # forwarder as alerts come in and change, so they reach ntfy in about a
 # second; notifications-stack/ holds the forwarder, the plugin and their
-# tests. Extracted from
-# hosts/notifications/configuration.nix; host-specific URLs, bind addresses
-# and secret file paths are options so the stack can run outside the lab.
+# tests. Extracted from the old lab VM `notifications`; host-specific URLs,
+# bind addresses and secret file paths are options so the stack can run
+# outside the lab.
 #
 # Secrets are consumed only as file paths. Nothing secret is interpolated into
 # the Nix store.

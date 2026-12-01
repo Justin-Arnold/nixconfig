@@ -29,7 +29,7 @@ Destroy the managed VM:
 nix run .#destroy -- <host>
 ```
 
-Currently managed hosts: `dockhand`, `notifications`, `uptime-kuma`, `pr-previews`, `dashboard`, `agents`, `workbench`, `openclaw`, `inference`, `cglt-previews`, `forge` (Proxmox) and `lab118-services` (Contabo).
+Currently managed hosts: `dockhand`, `pr-previews`, `dashboard`, `agents`, `workbench`, `openclaw`, `inference`, `cglt-previews`, `forge` (Proxmox) and `lab118-services` (Contabo).
 
 The code's comments say what each part does. The rest of what's known about a
 host, like its install steps, secrets, backups and the settings made by hand
@@ -101,7 +101,9 @@ The provisioning flow expects:
 
 Dockhand also expects SOPS secret values at `dockhand/env` (`ENCRYPTION_KEY=...`) and `dockhand/hawser.env` (`TOKEN=...`).
 
-The notifications host expects SOPS secret values at:
+The notification stack's secrets live in Doppler for `lab118-services`.
+`scripts/lab118/seed-doppler.py` copied them there from these SOPS values,
+which stay as its source:
 
 - `notifications/alerta/secret-key`: Flask/Alerta secret key text
 - `notifications/alerta/admin-user`: Alerta admin login, such as `justin`
@@ -111,21 +113,8 @@ The notifications host expects SOPS secret values at:
 - `notifications/ntfy/auth-users`: ntfy comma-separated `auth-users` entries
 - `notifications/ntfy/auth-tokens`: ntfy comma-separated `auth-tokens` entries
 
-Node-RED receives `ALERTA_API_KEY` from the same
-`notifications/alerta/api-key` SOPS secret. Function nodes can read it with
-`env.get("ALERTA_API_KEY")`.
-
-Notifications host service URLs:
-
-- Alerta web UI: `http://notifications.host.internal:5001`
-- Alerta API: `http://notifications.host.internal:5000`
-- Node-RED UI: `http://notifications.host.internal:1880`
-- ntfy web UI/API: `http://10.0.0.192:8080`
-- Apprise API: `http://127.0.0.1:8000` on the notifications host only
-
-For ntfy iOS push, set the iOS app's Default Server to exactly
-`http://10.0.0.192:8080`. The server uses ntfy.sh as its upstream push relay,
-but notification fetches still go back to this private URL.
+Node-RED gets `ALERTA_API_KEY` in its environment. Function nodes can read it
+with `env.get("ALERTA_API_KEY")`.
 
 Node-RED is intentionally UI-managed. Nix provisions the service and persistent
 data directory, but notification intake and transformation flows should be built

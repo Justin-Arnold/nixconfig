@@ -15,9 +15,7 @@ let
 in
 {
   dockhand = proxmox ./hosts/dockhand.nix;
-  notifications = proxmox ./hosts/notifications.nix;
   pr-previews = proxmox ./hosts/pr-previews.nix;
-  uptime-kuma = proxmox ./hosts/uptime-kuma.nix;
   dashboard = proxmox ./hosts/dashboard.nix // { hostAgeKey = true; };
   agents = proxmox ./hosts/agents.nix // { hostAgeKey = true; };
   workbench = proxmox ./hosts/workbench.nix // { hostAgeKey = true; };
