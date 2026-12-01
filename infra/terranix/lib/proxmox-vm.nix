@@ -31,6 +31,11 @@
   tags ? [ "homelab" ],
   targetUser ? "root",
   ignoreBootstrapKeyChanges ? true,
+  # { enable; state ? "started"; comment ? ...; nodeAffinity ? null; }.
+  # nodeAffinity = { nodes = { <node> = <priority>; ... }; strict ? false; }
+  # becomes an HA node-affinity rule: HA prefers the highest priority, and a
+  # strict rule never runs the VM anywhere else. (Proxmox VE 9 replaced HA
+  # groups with these rules.)
   ha ? { enable = false; },
   lifecycleIgnoreChanges ? [ ],
   # QEMU machine type; null keeps the provider's default (i440fx). PCIe
@@ -38,7 +43,12 @@
   machine ? null,
   # PCI devices passed through to the VM, as the provider's hostpci blocks:
   # { device = "hostpci0"; mapping = "<resource mapping>"; pcie = true; ... }.
-  # A VM with one is tied to the node that has the device, so no HA.
+  # A VM with one can only start on a node that has the device. So it's an HA
+  # resource only with a strict ha.nodeAffinity and a mapping for every
+  # device, and each node the rule names needs an entry in each mapping
+  # (Datacenter, Resource Mappings). Nix can't see the mappings, so that last
+  # part is on whoever writes the rule. Such a VM can't move live: HA
+  # restarts it on the next node instead.
   hostPci ? [ ],
   # More disks after scsi0, each { datastore; interface; sizeGb; backup ? true; }.
   # They're raw images with discard on, so the guest's TRIM frees space on
@@ -49,6 +59,8 @@ let
   hasManagedDisk = diskSizeGb != null;
   fromImage = diskImage != null;
   haEnabled = (ha.enable or false);
+  haNodeAffinity = ha.nodeAffinity or null;
+  haStrict = haNodeAffinity != null && (haNodeAffinity.strict or false);
   effectiveLifecycleIgnoreChanges =
     lifecycleIgnoreChanges
     ++ lib.optional (ignoreBootstrapKeyChanges && !fromImage) "initialization[0].user_account[0].keys"
@@ -72,8 +84,12 @@ let
       vlan_id = if vlanId != null then vlanId else 0;
     };
 in
-assert lib.assertMsg (!(haEnabled && hostPci != [ ]))
-  "${name}: a VM with a passed-through PCI device can't be an HA resource; it can only run on the node that has the device.";
+assert lib.assertMsg (!(haEnabled && hostPci != [ ]) || (haStrict && lib.all (d: d ? mapping) hostPci))
+  "${name}: a VM with a passed-through PCI device can be an HA resource only with a strict ha.nodeAffinity, and with a PCI mapping (not a raw device ID) for each device; the rule may only name nodes that have every mapped device.";
+assert lib.assertMsg (haNodeAffinity == null || (haEnabled && (haNodeAffinity.nodes or { }) != { }))
+  "${name}: ha.nodeAffinity needs ha.enable and at least one node.";
+assert lib.assertMsg (!(ha ? group))
+  "${name}: Proxmox VE 9 replaced HA groups with HA rules; use ha.nodeAffinity.";
 assert lib.assertMsg (hostPci == [ ] || machine == "q35")
   "${name}: PCIe passthrough needs machine = \"q35\".";
 assert lib.assertMsg ((bootstrapTemplateId != null) != fromImage)
@@ -88,8 +104,10 @@ assert lib.assertMsg (!fromImage || hasManagedDisk)
   terraform.required_providers = {
     proxmox = {
       source = "bpg/proxmox";
-      # proxmox_haresource (below) is the short resource name added in 0.100.0.
-      version = ">= 0.100.0";
+      # proxmox_haresource (below) is the short resource name added in
+      # 0.100.0; 0.123.1 is the oldest release here known to have
+      # proxmox_harule.
+      version = ">= 0.123.1";
     };
   };
 
@@ -190,10 +208,19 @@ assert lib.assertMsg (!fromImage || hasManagedDisk)
           resource_id = "vm:\${proxmox_virtual_environment_vm.${name}.vm_id}";
           state = ha.state or "started";
           comment = ha.comment or "Managed by Terraform";
-        }
-        // lib.optionalAttrs (ha ? group && ha.group != null) {
-          group = ha.group;
         };
+    }
+    // lib.optionalAttrs (haNodeAffinity != null) {
+      proxmox_harule.${name} = {
+        rule = name;
+        type = "node-affinity";
+        # A rule may only name resources HA already manages; referring to the
+        # HA resource also makes Terraform create the rule after it.
+        resources = [ "\${proxmox_haresource.${name}.resource_id}" ];
+        nodes = haNodeAffinity.nodes;
+        strict = haStrict;
+        comment = haNodeAffinity.comment or "Where ${name} may run, managed by Terraform";
+      };
     };
 
   output.name.value = "\${proxmox_virtual_environment_vm.${name}.name}";

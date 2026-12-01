@@ -85,6 +85,7 @@
         forge = "x86_64-linux";
         github-runner = "x86_64-linux";
         inference = "x86_64-linux";
+        jellyfin = "x86_64-linux";
         lab118-services = "x86_64-linux";
         music = "x86_64-linux";
         omada-controller = "x86_64-linux";

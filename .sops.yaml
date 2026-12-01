@@ -53,6 +53,11 @@ music_recipients: &music_recipients
   - age1w2cs73hu2y2eskte2qk7u2w9jufkxycf7nv42rd9c7s38k0ss34qyu6aqm # music host
   - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
 
+# Same arrangement for jellyfin.
+jellyfin_recipients: &jellyfin_recipients
+  - age1x43ql983kcwjzdy6l7d4u4me6jzn0jhjcq3fzwxh9r0x0822694qf89y9z # jellyfin host
+  - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
+
 creation_rules:
   - path_regex: ^secrets/hosts/lab118-services\.ya?ml$
     key_groups:
@@ -84,6 +89,9 @@ creation_rules:
   - path_regex: ^secrets/hosts/music\.ya?ml$
     key_groups:
       - age: *music_recipients
+  - path_regex: ^secrets/hosts/jellyfin\.ya?ml$
+    key_groups:
+      - age: *jellyfin_recipients
   - path_regex: ^secrets/.*\.ya?ml$
     key_groups:
       - age: *age_recipients

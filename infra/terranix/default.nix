@@ -25,6 +25,7 @@ in
   cglt-previews = proxmox ./hosts/cglt-previews.nix // { hostAgeKey = true; };
   forge = proxmox ./hosts/forge.nix // { hostAgeKey = true; };
   music = proxmox ./hosts/music.nix // { hostAgeKey = true; };
+  jellyfin = proxmox ./hosts/jellyfin.nix // { hostAgeKey = true; };
   home-assistant = proxmox ./hosts/home-assistant.nix // { os = "haos"; };
 
   lab118-services = {
