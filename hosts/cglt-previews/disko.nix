@@ -13,7 +13,9 @@
 {
   disko.devices = {
     disk.main = {
-      device = "/dev/sda";
+      # By id, not /dev/sda: with two disks the guest may name either one sda
+      # from boot to boot. The bootloader goes here too (configuration.nix).
+      device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
       type = "disk";
       content = {
         type = "gpt";

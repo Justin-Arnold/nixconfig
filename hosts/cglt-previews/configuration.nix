@@ -116,9 +116,11 @@ in
     isServer = true;
   };
 
-  # The Proxmox bootstrap template clones in as scsi0, which the guest sees
-  # as /dev/sda.
-  boot.loader.grub.devices = lib.mkForce [ "/dev/sda" ];
+  # GRUB goes on scsi0, the disk the Proxmox bootstrap template clones in as,
+  # named by id (disko.nix). With the NAS disk as scsi1, the guest names
+  # either one /dev/sda from boot to boot, and GRUB on /dev/sda failed every
+  # nightly upgrade from 2026-11-21 until this changed.
+  boot.loader.grub.devices = lib.mkForce [ config.disko.devices.disk.main.device ];
 
   # The MAC is fixed in Terraform; give it an OPNsense DHCP reservation
   # (02. Areas/Homelab/Hosts/cglt-previews.md in Justin's vault,
