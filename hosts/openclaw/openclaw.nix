@@ -49,7 +49,10 @@ in
     # here and its bot token is in SOPS.
     openclaw.concierge = {
       withPaperclipKey = true;
-      telegramUserId = null;
+      # Justin's way in to the agents since 2026-12-02, the same account as
+      # board-bridge's, but the bot is the concierge's own: a Telegram bot's
+      # updates have only one reader.
+      telegramUserId = "8610869785";
     };
 
     roles.openclaw = {
