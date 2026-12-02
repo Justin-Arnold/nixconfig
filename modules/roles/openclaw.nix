@@ -208,7 +208,9 @@ in
         RestrictSUIDSGID = true;
         LockPersonality = true;
         SystemCallArchitectures = "native";
-        SystemCallFilter = [ "@system-service" ];
+        # mincore isn't in @system-service; SQLite's page-cache warm-up calls
+        # it, and without it the worker is killed every 15 minutes.
+        SystemCallFilter = [ "@system-service" "mincore" ];
         CapabilityBoundingSet = "";
         AmbientCapabilities = "";
       };
