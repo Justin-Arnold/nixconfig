@@ -86,6 +86,8 @@
   ##############################################################
   # For the lab's Jellyfin, at https://jellyfin.lab118.xyz.
   modules.apps.jellyfin-desktop.enable = true;
+  # Where the lab's agents reach Justin (board-bridge and the concierge).
+  modules.apps.telegram-desktop.enable = true;
 
   ##############################################################
   ## Home Manager Configuration
