@@ -98,9 +98,11 @@ in
   ############################################################
   roles.inference = {
     enable = true;
-    # Chosen by scripts/inference/model-test.py on 4 November 2026; the
+    # Qwen with its refusals taken out (models.nix), since 30 November 2026,
+    # so Home Assistant's assistant can keep a darker persona. Plain Qwen was
+    # chosen by scripts/inference/model-test.py on 4 November 2026; the
     # results are in 02. Areas/Homelab/Hosts/inference.md in Justin's vault.
-    active = "qwen3.6-35b-a3b";
+    active = "qwen3.6-35b-a3b-heretic";
     # Home Assistant is the only client (endpoints.nix): two slots, so two
     # conversations can run at once. Few slots also keep its long system
     # prompt cached in one, so a voice request reads little anew.
