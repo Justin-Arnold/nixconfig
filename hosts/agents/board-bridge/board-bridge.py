@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""board-bridge: what waits on the board in Paperclip, as Telegram and
-Discord DMs that Justin answers with a tap.
+"""board-bridge: what waits on the board in Paperclip, as Telegram DMs
+that Justin answers with a tap.
 
 A long-running service on the agents host (hosts/agents/board-bridge.nix).
 It reads, with a board key, whenever paperclip-events sends it SIGHUP
-because something changed in Paperclip, when Discord connects, every
-POLL_SECONDS anyway, and 20 seconds after a pass that went wrong:
+because something changed in Paperclip, every POLL_SECONDS anyway, and
+20 seconds after a pass that went wrong:
 
 - the pending interactions on open issues that aren't addressed to an
   agent: questions, confirmations and checkbox confirmations; and
@@ -20,9 +20,9 @@ answer at once. Anything else, like a card with more questions or a tool
 action to confirm, gets the link alone. A press answers in Paperclip as
 Justin, the same as the board's own buttons, so an agent that asked with
 wake_assignee wakes. Text, like an "Other" answer or a reason to reject,
-comes as a reply in Telegram and a form in Discord.
+comes as a reply in Telegram.
 
-Only presses and replies from TELEGRAM_USER and DISCORD_USER in a DM count.
+Only presses and replies from TELEGRAM_USER in a DM count.
 Everything else is logged and ignored. Agents write the question text, so
 it goes out as plain text, never parsed as Markdown, and trimmed.
 
@@ -37,10 +37,8 @@ The board key can do anything the board can, so the code calls only the
 routes in ROUTES and refuses any other.
 
 Environment: PAPERCLIP_URL, PAPERCLIP_LINK (https://<host>/LAB),
-COMPANY_PREFIX, STATE_DIR, POLL_SECONDS (20), TELEGRAM_USER and
-DISCORD_USER (a channel is on when its user is set), and
-CREDENTIALS_DIRECTORY holding paperclip-key, and telegram-token and
-discord-token for the channels that are on.
+COMPANY_PREFIX, STATE_DIR, POLL_SECONDS (20), TELEGRAM_USER, and
+CREDENTIALS_DIRECTORY holding paperclip-key and telegram-token.
 """
 import asyncio
 import datetime
@@ -83,8 +81,9 @@ APPROVAL_TYPES = {
 }
 ANSWERED = {"answered", "accepted", "rejected", "approved"}
 MAX_OPTIONS = 20
-# A card of several questions gives each a Discord row of five buttons, its
-# options and "Other…", and Submit takes the fifth row.
+# A card of several questions gives each a row of up to five buttons, its
+# options and "Other…", and Submit a row of its own. More doesn't read well
+# on a phone.
 MAX_QUESTIONS = 4
 ROW = 5
 
@@ -384,8 +383,8 @@ def buttons_of(item, selected, picks=None, texts=None):
             rows.append((("☑ " if option.get("id") in selected else "☐ ") + label, f"t{n}"))
         else:
             rows.append((label, f"o{n}"))
-    # One option a row while they fit, then up to five a row: Discord allows
-    # five rows of five, and the controls take a row.
+    # One option a row while they fit, then five a row, so even MAX_OPTIONS
+    # options take four rows, and the controls a fifth.
     per_row = 1 if len(rows) <= 4 else 5
     rows = [rows[i: i + per_row] for i in range(0, len(rows), per_row)]
 
@@ -500,8 +499,8 @@ def answer_of(item, action, text, selected, picks=None, texts=None):
 
 
 def text_prompt(item, action):
-    """(title, label) for asking Justin to type: a Discord form's title and
-    field, or a Telegram reply prompt."""
+    """(title, label) for asking Justin to type, in a Telegram reply
+    prompt."""
     where = item["issue"]["identifier"] if item["type"] == "interaction" else "Approval"
     if action == "xno":
         label = (item["payload"].get("rejectReasonLabel") if item["type"] == "interaction" else None) or "Why you're rejecting it"
@@ -810,7 +809,7 @@ class Bridge:
         return text_prompt(entry["item"], action)
 
     async def press(self, via, token, action, text=None):
-        """Answer for a press in via (Telegram or Discord), whose adapter has
+        """Answer for a press in via (a channel's name), whose adapter has
         already checked who pressed. Returns (ok, what to tell Justin)."""
         async with self.lock:
             key, entry = self.entry(token)
@@ -1024,114 +1023,6 @@ class Telegram:
                 self.bridge.save()
 
 
-# Discord, over its gateway through discord.py. Buttons are DynamicItems,
-# so a press works after a restart; text comes in a form.
-
-def discord_channel(token, user, bridge):
-    import discord
-
-    channel = None
-
-    class Press(discord.ui.DynamicItem[discord.ui.Button], template=r"bb:(?P<token>[0-9a-f]{8}):(?P<action>[a-z0-9]{1,6})"):
-        def __init__(self, token, action, label="·", style=discord.ButtonStyle.secondary, row=None):
-            super().__init__(discord.ui.Button(label=label, style=style, custom_id=f"bb:{token}:{action}"), row=row)
-            self.token, self.action = token, action
-
-        @classmethod
-        async def from_custom_id(cls, interaction, item, match, /):
-            return cls(match["token"], match["action"], label=item.label or "·")
-
-        async def callback(self, interaction):
-            await channel.pressed(interaction, self.token, self.action)
-
-    class Reason(discord.ui.Modal):
-        def __init__(self, title, label, token, action):
-            super().__init__(title=trim(title, 45), timeout=900)
-            self.field = discord.ui.TextInput(label=trim(label, 45), style=discord.TextStyle.paragraph, max_length=4000)
-            self.add_item(self.field)
-            self.token, self.action = token, action
-
-        async def on_submit(self, interaction):
-            await interaction.response.defer()
-            ok, notice = await bridge.press(Discord.name, self.token, self.action, self.field.value)
-            if not ok:
-                await interaction.followup.send(notice)
-
-    class Client(discord.Client):
-        async def setup_hook(self):
-            self.add_dynamic_items(Press)
-
-        # What waited for Discord, as at a restart, goes out once it's connected.
-        async def on_ready(self):
-            bridge.nudge()
-
-    class Discord:
-        name = "Discord"
-        LIMIT = 1900
-
-        def __init__(self):
-            self.user = int(user)
-            self.client = Client(intents=discord.Intents.none())
-
-        def style(self, action):
-            if action == "ok":
-                return discord.ButtonStyle.success
-            if action in ("no", "xno"):
-                return discord.ButtonStyle.danger
-            return discord.ButtonStyle.primary if action[:1] in ("o", "t") or action.startswith("xo") else discord.ButtonStyle.secondary
-
-        def view(self, card):
-            view = discord.ui.View(timeout=None)
-            for r, row in enumerate(card["rows"][:5]):
-                for label, action in row[:5]:
-                    view.add_item(Press(card["token"], action, label=trim(label, 80), style=self.style(action), row=r))
-            if card["url"]:
-                rows = card["rows"][:5]
-                row = len(rows) if len(rows) < 5 else 4
-                view.add_item(discord.ui.Button(label="Open in Paperclip", url=card["url"], row=row))
-            return view
-
-        async def ready(self):
-            await asyncio.wait_for(self.client.wait_until_ready(), 15)
-
-        async def send(self, card):
-            await self.ready()
-            person = self.client.get_user(self.user) or await self.client.fetch_user(self.user)
-            dm = person.dm_channel or await person.create_dm()
-            message = await dm.send(card_text(card, self.LIMIT), view=self.view(card))
-            return [dm.id, message.id]
-
-        async def edit(self, ref, card):
-            await self.ready()
-            dm = self.client.get_partial_messageable(ref[0], type=discord.ChannelType.private)
-            await dm.get_partial_message(ref[1]).edit(content=card_text(card, self.LIMIT), view=self.view(card))
-
-        def trouble(self):
-            if self.client.is_closed() or not self.client.is_ready():
-                return "not connected to Discord"
-            return None
-
-        async def pressed(self, interaction, token, action):
-            if interaction.user.id != self.user or interaction.guild_id is not None:
-                log.warning("ignored a Discord press from user %s in %s", interaction.user.id,
-                            "a server" if interaction.guild_id is not None else "a DM")
-                return
-            if needs_text(action):
-                title, label = bridge.prompt_for(token, action)
-                await interaction.response.send_modal(Reason(title, label, token, action))
-                return
-            await interaction.response.defer()
-            ok, notice = await bridge.press(self.name, token, action)
-            if not ok:
-                await interaction.followup.send(notice)
-
-        async def run(self):
-            await self.client.start(token)
-
-    channel = Discord()
-    return channel
-
-
 def credential(name):
     return (pathlib.Path(os.environ["CREDENTIALS_DIRECTORY"]) / name).read_text().strip()
 
@@ -1142,12 +1033,9 @@ async def main():
                     os.environ["STATE_DIR"], os.environ.get("PAPERCLIP_LINK", "").rstrip("/") or None,
                     os.environ.get("COMPANY_PREFIX", "LAB"), int(os.environ.get("POLL_SECONDS", "20")))
     asyncio.get_running_loop().add_signal_handler(signal.SIGHUP, bridge.nudge)
-    if os.environ.get("TELEGRAM_USER"):
-        bridge.channels.append(Telegram(TelegramApi(credential("telegram-token")), os.environ["TELEGRAM_USER"], bridge))
-    if os.environ.get("DISCORD_USER"):
-        bridge.channels.append(discord_channel(credential("discord-token"), os.environ["DISCORD_USER"], bridge))
-    if not bridge.channels:
-        sys.exit("no channel is on: set TELEGRAM_USER or DISCORD_USER")
+    if not os.environ.get("TELEGRAM_USER"):
+        sys.exit("no channel is on: set TELEGRAM_USER")
+    bridge.channels.append(Telegram(TelegramApi(credential("telegram-token")), os.environ["TELEGRAM_USER"], bridge))
     log.info("bridging to %s", ", ".join(c.name for c in bridge.channels))
     await asyncio.gather(bridge.run(), *(c.run() for c in bridge.channels))
 

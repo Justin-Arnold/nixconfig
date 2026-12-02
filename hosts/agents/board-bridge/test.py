@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Runs board-bridge.py's core, its Telegram adapter and its Discord adapter
-against fakes.
+"""Runs board-bridge.py's core and its Telegram adapter against fakes.
 
 The fake Paperclip keeps what the bridge relies on from 2026.1023.0: the
 company list, agents, open issues and their interactions, pending
 approvals, and the respond, accept, reject, approve and reject calls, and
 it fails any call outside the bridge's ROUTES. The fake Telegram API keeps
 sendMessage, editMessageText, answerCallbackQuery and getUpdates' shape.
-Discord's side uses discord.py's own views and items with fake presses.
+The core sends to every channel that's on. Telegram is the only one now,
+so the core's tests add a second fake channel, "Second", to check that
+every copy stays in step.
 
 The tests check what goes out and once only, what each kind of item looks
 like, every kind of answer, toggles, text answers, cards of several
@@ -27,7 +28,6 @@ import pathlib
 import sys
 import tempfile
 import threading
-import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 spec = importlib.util.spec_from_file_location("board_bridge", sys.argv[1])
@@ -37,7 +37,7 @@ logging.basicConfig(level=logging.CRITICAL)
 
 COMPANY = "22222222-2222-4222-8222-222222222222"
 RESEARCHER = "33333333-3333-4333-8333-333333333333"
-JUSTIN_TG, JUSTIN_DC = 1111, 222222222222222222
+JUSTIN_TG = 1111
 failures = []
 
 
@@ -171,25 +171,25 @@ async def core_tests(tmp):
                              "requestedByAgentId": RESEARCHER,
                              "payload": {"title": "Open port 443", "summary": "For the dashboard", "risks": ["exposure"]}}
 
-    tg, dc = FakeChannel("Telegram"), FakeChannel("Discord")
+    tg, sc = FakeChannel("Telegram"), FakeChannel("Second")
     bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
-    bridge.channels = [tg, dc]
+    bridge.channels = [tg, sc]
     await bridge.pass_once()
     keys = {f"i:{single}", f"i:{multi}", f"i:{confirm}", f"i:{form}", f"i:{checkbox}", f"i:{tool}", f"a:{uid(50)}"}
     check("the first pass sends every pending item for the board to both channels, oldest first",
-          len(tg.sent) == len(keys) == len(dc.sent) and tg.sent[0]["token"] == bb.token_of(f"i:{single}")
+          len(tg.sent) == len(keys) == len(sc.sent) and tg.sent[0]["token"] == bb.token_of(f"i:{single}")
           and set(bridge.state["items"]) == keys)
     check("an interaction addressed to an agent and an answered one aren't sent",
           f"i:{agent_only}" not in bridge.state["items"] and f"i:{done_one}" not in bridge.state["items"])
     await bridge.pass_once()
-    check("the next pass sends nothing again", len(tg.sent) == len(keys) and len(dc.sent) == len(keys))
+    check("the next pass sends nothing again", len(tg.sent) == len(keys) and len(sc.sent) == len(keys))
 
     status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
     check("status.json says the pass worked and where each waiting item went",
           status.get("last_ok") and not status.get("last_error")
-          and all(w["sent"] == ["Discord", "Telegram"] for w in status["waiting"]) and len(status["waiting"]) == len(keys))
+          and all(w["sent"] == ["Second", "Telegram"] for w in status["waiting"]) and len(status["waiting"]) == len(keys))
     check("status.json says when each was asked and when it reached each channel",
-          all(w["created"] and sorted(w["sent_at"]) == ["Discord", "Telegram"]
+          all(w["created"] and sorted(w["sent_at"]) == ["Second", "Telegram"]
               and all(bb.iso(bb.now())[:10] in at for at in w["sent_at"].values()) for w in status["waiting"]))
 
     cards = {card["token"]: card for card in tg.sent}
@@ -214,27 +214,27 @@ async def core_tests(tmp):
     ok, notice = await bridge.press("Telegram", bb.token_of(f"i:{single}"), "o1")
     check("picking an option answers the question with it in Paperclip",
           ok and pc.interactions[single]["result"]["answers"] == [{"questionId": "q1", "optionIds": ["o1"]}] and notice == "Sent: oak")
-    done = latest(dc, bb.token_of(f"i:{single}"))
+    done = latest(sc, bb.token_of(f"i:{single}"))
     check("every copy says where and what, and loses its buttons",
           done and done["status"] == "✓ Answered in Telegram: oak" and done["rows"] == []
           and latest(tg, bb.token_of(f"i:{single}"))["status"] == done["status"])
-    ok, notice = await bridge.press("Discord", bb.token_of(f"i:{single}"), "o0")
+    ok, notice = await bridge.press("Second", bb.token_of(f"i:{single}"), "o0")
     check("a second press on an answered item does nothing", not ok and notice == "Already answered."
           and pc.interactions[single]["result"]["answers"][0]["optionIds"] == ["o1"])
 
     token = bb.token_of(f"i:{multi}")
-    ok, notice = await bridge.press("Discord", token, "s")
+    ok, notice = await bridge.press("Second", token, "s")
     check("submitting a multiple choice with nothing picked asks for a pick", not ok and "at least one" in notice)
-    await bridge.press("Discord", token, "t0")
+    await bridge.press("Second", token, "t0")
     await bridge.press("Telegram", token, "t2")
     card = latest(tg, token)
     check("toggles show on every copy", card["rows"][0][0][0].startswith("☑") and card["rows"][2][0][0].startswith("☑")
-          and latest(dc, token)["rows"][1][0][0].startswith("☐"))
-    await bridge.press("Discord", token, "t2")
-    ok, _ = await bridge.press("Discord", token, "xa", "teal")
+          and latest(sc, token)["rows"][1][0][0].startswith("☐"))
+    await bridge.press("Second", token, "t2")
+    ok, _ = await bridge.press("Second", token, "xa", "teal")
     check("Other sends what's picked and the text",
           ok and pc.interactions[multi]["result"]["answers"] == [{"questionId": "q1", "optionIds": ["o0"], "otherText": "teal"}]
-          and latest(tg, token)["status"] == "✓ Answered in Discord: red, teal")
+          and latest(tg, token)["status"] == "✓ Answered in Second: red, teal")
 
     token = bb.token_of(f"i:{checkbox}")
     await bridge.press("Telegram", token, "t1")
@@ -250,11 +250,11 @@ async def core_tests(tmp):
     ok, _ = await bridge.press("Telegram", bb.token_of(f"i:{confirm}"), "xno", "not now")
     check("rejecting with a reason sends it", ok and pc.interactions[confirm]["result"]["reason"] == "not now")
 
-    ok, _ = await bridge.press("Discord", bb.token_of(f"a:{uid(50)}"), "ok")
+    ok, _ = await bridge.press("Second", bb.token_of(f"a:{uid(50)}"), "ok")
     check("an approval approves in one tap", ok and pc.approvals[uid(50)]["status"] == "approved")
-    ok, notice = await bridge.press("Discord", bb.token_of(f"i:{tool}"), "ok")
+    ok, notice = await bridge.press("Second", bb.token_of(f"i:{tool}"), "ok")
     check("a press can't answer what only Paperclip can", not ok and pc.interactions[tool]["status"] == "pending")
-    ok, notice = await bridge.press("Discord", "deadbeef", "ok")
+    ok, notice = await bridge.press("Second", "deadbeef", "ok")
     check("a press for something unknown is refused", not ok)
 
     # Answered elsewhere, cancelled, and gone.
@@ -266,14 +266,14 @@ async def core_tests(tmp):
     await bridge.pass_once()
     check("an answer given in Paperclip shows on every copy and counts as Paperclip's",
           latest(tg, bb.token_of(f"i:{form}"))["status"] == "✓ Answered in Paperclip: 1. pine (recommended); 2. maple"
-          and latest(dc, bb.token_of(f"i:{form}")) is not None)
+          and latest(sc, bb.token_of(f"i:{form}")) is not None)
     check("a cancelled one says it's no longer waiting",
           latest(tg, bb.token_of(f"i:{tool}"))["status"] == "No longer waiting: cancelled.")
     check("what the bridge answered itself isn't edited again", len(tg.edits) == before + 2)
     status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
     check("status.json counts answers by channel and keeps what finished",
-          status["answered"] == {"Telegram": 3, "Discord": 2, "Paperclip": 1} and answered == {}
-          and status["waiting"] == [] and {r["via"] for r in status["recent"]} == {"Telegram", "Discord", "Paperclip", None})
+          status["answered"] == {"Telegram": 3, "Second": 2, "Paperclip": 1} and answered == {}
+          and status["waiting"] == [] and {r["via"] for r in status["recent"]} == {"Telegram", "Second", "Paperclip", None})
     check("nothing is left in state.json", json.loads((pathlib.Path(tmp) / "state.json").read_text())["items"] == {})
 
     # A failed read finishes nothing; a restart doesn't resend.
@@ -286,19 +286,19 @@ async def core_tests(tmp):
           "can't reach Paperclip" in status["last_error"] and f"i:{late}" in bridge.state["items"])
     pc.down = False
     again = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
-    tg2, dc2 = FakeChannel("Telegram"), FakeChannel("Discord")
-    again.channels = [tg2, dc2]
+    tg2, sc2 = FakeChannel("Telegram"), FakeChannel("Second")
+    again.channels = [tg2, sc2]
     await again.pass_once()
-    check("after a restart, nothing already sent goes again", tg2.sent == [] and dc2.sent == [])
-    dc2.down = "not connected to Discord"
-    pc.ask(10, a, "request_confirmation", {"version": 1, "prompt": "While Discord's down?"})
+    check("after a restart, nothing already sent goes again", tg2.sent == [] and sc2.sent == [])
+    sc2.down = "not connected"
+    pc.ask(10, a, "request_confirmation", {"version": 1, "prompt": "While one is down?"})
     await again.pass_once()
     status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
     check("a channel that's down is skipped and named, and gets the item once it's back",
-          len(tg2.sent) == 1 and dc2.sent == [] and "Discord: not connected" in status["last_error"])
-    dc2.down = None
+          len(tg2.sent) == 1 and sc2.sent == [] and "Second: not connected" in status["last_error"])
+    sc2.down = None
     await again.pass_once()
-    check("…and then it goes", len(dc2.sent) == 1)
+    check("…and then it goes", len(sc2.sent) == 1)
 
     check("every call the bridge made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
     for method, path in [("POST", f"/api/issues/{a}/comments"), ("PATCH", f"/api/issues/{a}"), ("POST", "/api/board-api-keys"),
@@ -333,14 +333,14 @@ async def form_tests(tmp):
         q("x", "X?", "single", ["a", "b", "c", "d", "e"], allowOther=True), q("y", "Y?", "single", ["a", "b"])]})
     optional = pc.ask(4, a, "ask_user_questions", {"version": 1, "questions": [
         q("must", "Must?", "single", ["a", "b"]), q("maybe", "Maybe?", "multi", ["c", "d"], required=False)]})
-    tg, dc = FakeChannel("Telegram"), FakeChannel("Discord")
+    tg, sc = FakeChannel("Telegram"), FakeChannel("Second")
     bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
-    bridge.channels = [tg, dc]
+    bridge.channels = [tg, sc]
     await bridge.pass_once()
     cards = {card["token"]: card for card in tg.sent}
     token = bb.token_of(f"i:{four}")
     card = cards[token]
-    check("a card of four questions gets a row of buttons each and Submit, which fits Discord's five rows",
+    check("a card of four questions gets a row of buttons each and Submit, five rows in all",
           [[action for _, action in row] for row in card["rows"]]
           == [["q0o0", "q0o1"], ["q1o0", "q1o1", "xq1"], ["q2o0", "q2o1", "q2o2"], ["q3o0", "q3o1", "xq3o2"], ["s"]])
     check("its text numbers each question and option, and says nothing goes until Submit",
@@ -360,12 +360,12 @@ async def form_tests(tmp):
     check("Submit with nothing picked names the question that needs an answer",
           not ok and notice == "Answer question 1 first." and pc.interactions[four]["status"] == "pending")
     await bridge.press("Telegram", token, "q0o0")
-    await bridge.press("Discord", token, "q0o1")
+    await bridge.press("Second", token, "q0o1")
     check("a pick-one question keeps the latest pick, shown on every copy, and nothing goes to Paperclip",
           latest(tg, token)["rows"][0][0][0].startswith("○") and latest(tg, token)["rows"][0][1][0].startswith("●")
-          and latest(dc, token)["rows"][0][1][0].startswith("●") and not [c for c in pc.calls if c[0] == "POST"])
+          and latest(sc, token)["rows"][0][1][0].startswith("●") and not [c for c in pc.calls if c[0] == "POST"])
     for action in ("q2o1", "q2o2", "q2o1"):
-        await bridge.press("Discord", token, action)
+        await bridge.press("Second", token, action)
     check("a pick-any question toggles",
           [label[0] for label, _ in latest(tg, token)["rows"][2]] == ["☐", "☐", "☑"])
     ok, notice = await bridge.press("Telegram", token, "xq1", "Only for the lights")
@@ -386,7 +386,7 @@ async def form_tests(tmp):
     check("text prompts name the question, or the free-text option",
           bb.text_prompt(item, "xq1") == ("LAB-7: question 2", "HomeKit Bridge?")
           and bb.text_prompt(item, "xq3o2") == ("LAB-7: question 4", "Something else"))
-    ok, notice = await bridge.press("Discord", token, "s")
+    ok, notice = await bridge.press("Second", token, "s")
     check("Submit sends every answer in one call, each to its own question",
           ok and pc.interactions[four]["result"]["answers"] == [
               {"questionId": "radios", "optionIds": ["o1"]},
@@ -395,24 +395,24 @@ async def form_tests(tmp):
               {"questionId": "name", "optionIds": ["o0"]}]
           and len([c for c in pc.calls if c[0] == "POST"]) == 1)
     check("every copy says what was sent, and loses its buttons",
-          latest(dc, token)["status"] == "✓ Answered in Discord: 1. Network coordinators; 2. Only for the lights; "
+          latest(sc, token)["status"] == "✓ Answered in Second: 1. Network coordinators; 2. Only for the lights; "
                                          "3. Custom integrations; 4. home-assistant (recommended)"
-          and latest(dc, token)["rows"] == [])
+          and latest(sc, token)["rows"] == [])
 
     token = bb.token_of(f"i:{optional}")
     await bridge.press("Telegram", token, "q0o1")
     again = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
-    again.channels = [FakeChannel("Telegram"), FakeChannel("Discord")]
+    again.channels = [FakeChannel("Telegram"), FakeChannel("Second")]
     check("picks survive a restart", again.card(again.state["items"][f"i:{optional}"])["rows"][0][1][0].startswith("●"))
     ok, _ = await again.press("Telegram", token, "s")
     check("a question that isn't required can be left out",
           ok and pc.interactions[optional]["result"]["answers"] == [{"questionId": "must", "optionIds": ["o1"]}])
 
-    # Long trade-offs: Telegram gets them, Discord's 1,900 characters get every question without them.
+    # Long trade-offs: Telegram's limit takes them, and a smaller one, 1,900 here, gets every question without them.
     entry = {"token": "abcdef12", "item": {**item, "payload": form_payload("x" * 380)}}
     card = bb.render(entry, "https://paperclip.example/LAB")
     long, short = bb.card_text(card, bb.Telegram.LIMIT), bb.card_text(card, 1900)
-    check("a card too long for Discord drops the descriptions there but keeps every question and option",
+    check("a card too long for its channel drops the descriptions but keeps every question and option",
           len(short) <= 1900 and "x" * 300 not in short and "4) Host name?" in short and "4.3 Something else" in short
           and "Nothing is sent until then." in short and "x" * 300 in long and len(long) <= bb.Telegram.LIMIT)
 
@@ -520,83 +520,6 @@ async def telegram_tests(tmp):
     server.shutdown()
 
 
-class Response:
-    def __init__(self):
-        self.deferred, self.modal = False, None
-
-    async def defer(self):
-        self.deferred = True
-
-    async def send_modal(self, modal):
-        self.modal = modal
-
-
-class Followup:
-    def __init__(self):
-        self.sent = []
-
-    async def send(self, text):
-        self.sent.append(text)
-
-
-def interaction(user, guild=None):
-    return types.SimpleNamespace(user=types.SimpleNamespace(id=user), guild_id=guild, response=Response(), followup=Followup())
-
-
-async def discord_tests(tmp):
-    import discord
-
-    pc = FakePaperclip()
-    a = pc.issue(5)
-    many = pc.ask(1, a, "ask_user_questions", question("Which?", "multi", [f"opt {n}" for n in range(20)]))
-    single = pc.ask(2, a, "ask_user_questions", question())
-    crowded = pc.ask(3, a, "ask_user_questions", {"version": 1, "questions": [
-        q(f"q{n}", f"Question {n}?", "single", ["a", "b", "c", "d"], allowOther=True) for n in range(4)]})
-    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
-    channel = bb.discord_channel("unused-token", str(JUSTIN_DC), bridge)
-    await bridge.pass_once()  # no channel registered yet: this only fills state
-
-    for key, what in ((f"i:{many}", "20 options"), (f"i:{single}", "2 options"), (f"i:{crowded}", "four full questions")):
-        card = bridge.card(bridge.state["items"][key])
-        view = channel.view(card)
-        rows = {}
-        for item in view.children:
-            rows.setdefault(item.row, []).append(item)
-        presses = [i for i in view.children if getattr(i, "custom_id", None)]
-        link = [i for i in view.children if getattr(i, "url", None)]
-        check(f"Discord's view for {what} fits five rows of five, with the link",
-              max(rows) <= 4 and all(len(r) <= 5 for r in rows.values()) and len(link) == 1
-              and link[0].url == "https://paperclip.example/LAB/issues/LAB-5"
-              and all(i.custom_id.startswith(f"bb:{card['token']}:") and len(i.custom_id) <= 100 and len(i.item.label) <= 80 for i in presses))
-
-    token = bb.token_of(f"i:{single}")
-    for who, guild in ((123, None), (JUSTIN_DC, 456)):
-        press = interaction(who, guild)
-        await channel.pressed(press, token, "o1")
-        check(f"a Discord press from {'someone else' if who == 123 else 'Justin in a server'} does nothing",
-              not press.response.deferred and pc.interactions[single]["status"] == "pending")
-    press = interaction(JUSTIN_DC)
-    await channel.pressed(press, token, "xa")
-    check("a press that needs text opens a form", isinstance(press.response.modal, discord.ui.Modal) and not press.response.deferred)
-    press = interaction(JUSTIN_DC)
-    await channel.pressed(press, token, "o1")
-    check("Justin's press in a DM answers, and only a problem gets a reply",
-          press.response.deferred and pc.interactions[single]["result"]["answers"][0]["optionIds"] == ["o1"] and press.followup.sent == [])
-    press = interaction(JUSTIN_DC)
-    await channel.pressed(press, token, "o0")
-    check("a press on an answered item says so", press.followup.sent == ["Already answered."])
-    match = type(channel.view(bridge.card(bridge.state["items"][f"i:{many}"])).children[0]).__discord_ui_compiled_template__
-    check("every action fits the button template", all(match.fullmatch(f"bb:{token}:{action}")
-                                                       for action in ("o19", "t19", "xo19", "xa", "s", "ok", "no", "xno",
-                                                                      "q3o4", "xq3o4", "xq3")))
-    check("every button on a full form is one of them", all(
-        match.fullmatch(f"bb:{bb.token_of(f'i:{crowded}')}:{action}")
-        for action in actions(bridge.card(bridge.state["items"][f"i:{crowded}"]))))
-    bridge.wake.clear()
-    await channel.client.on_ready()
-    check("Discord connecting nudges the bridge, so what waited for it goes out", bridge.wake.is_set())
-
-
 async def nudge_tests(tmp):
     """A nudge (paperclip-events' SIGHUP) starts a pass at once, and one
     during a pass makes exactly one more."""
@@ -626,14 +549,14 @@ async def nudge_tests(tmp):
     check("nudges during a pass make exactly one more", len(passes) == 3)
     task.cancel()
 
-    # A pass that went wrong, like one before Discord connected, tries again
+    # A pass that went wrong, like one while Telegram was out of reach, tries again
     # after the retry, not the poll; a clean one waits for the poll again.
     bridge = bb.Bridge(FakePaperclip(), tmp, poll=60, retry=0.3)
     passes = []
 
     async def troubled():
         passes.append(len(passes))
-        bridge.errors = ["Discord: not connected to Discord"] if len(passes) == 1 else []
+        bridge.errors = ["Telegram: no answer from Telegram for 2 minutes"] if len(passes) == 1 else []
 
     bridge.pass_once = troubled
     task = asyncio.create_task(bridge.run())
@@ -662,13 +585,6 @@ def main():
         run(nudge_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(telegram_tests(tmp))
-    try:
-        import discord  # noqa: F401
-    except ImportError:
-        print("skip the Discord tests: discord.py isn't installed here")
-    else:
-        with tempfile.TemporaryDirectory() as tmp:
-            run(discord_tests(tmp))
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all passed")

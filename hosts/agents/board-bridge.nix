@@ -1,13 +1,16 @@
 # board-bridge: what waits on the board in Paperclip (questions,
-# confirmations and approvals) goes to Justin as Telegram and Discord DMs,
-# and a tap answers it in Paperclip as him, which wakes the agent that
-# asked. See board-bridge/board-bridge.py.
+# confirmations and approvals) goes to Justin as Telegram DMs, and a tap
+# answers it in Paperclip as him, which wakes the agent that asked. See
+# board-bridge/board-bridge.py.
+#
+# Discord was a second channel until 2026-12-02, when Justin retired it:
+# Telegram's notifications come sooner.
 #
 # It holds a board key, which can do anything the board can, so its code
 # calls only the few routes it needs and refuses the rest. Only presses from
-# the user IDs below, in a DM, count. It polls Telegram and holds Discord's
-# gateway open, so nothing reaches it from outside, and it reaches Paperclip
-# on loopback and the internet, never the LAN. It runs as its own user with
+# the user ID below, in a DM, count. It polls Telegram, so nothing reaches
+# it from outside, and it reaches Paperclip on loopback and the internet,
+# never the LAN. It runs as its own user with
 # its secrets as systemd credentials.
 { config, lib, pkgs, ... }:
 let
@@ -15,8 +18,8 @@ let
   spec = builtins.fromJSON (builtins.readFile ../../scripts/agents/paperclip-spec.json);
   stateDir = "/var/lib/board-bridge";
   python = import ./board-bridge/python.nix { inherit pkgs; };
-  # Telegram and Discord are on the internet; the LAN and the lab aren't
-  # anything it needs.
+  # Telegram is on the internet; the LAN and the lab aren't anything it
+  # needs.
   privateRanges = [ "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16" "fc00::/7" "fe80::/10" ];
   on = channel: cfg.${channel}.enable && cfg.${channel}.userId != null;
   channel = name: {
@@ -37,7 +40,7 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Whether the board's questions and approvals go to Telegram and Discord. The board key and each channel's bot token have to be in SOPS first.";
+      description = "Whether the board's questions and approvals go to Telegram. The board key and the bot token have to be in SOPS first.";
     };
 
     pollSeconds = lib.mkOption {
@@ -47,7 +50,6 @@ in
     };
 
     telegram = channel "Telegram";
-    discord = channel "Discord";
 
     statusFile = lib.mkOption {
       type = lib.types.str;
@@ -60,8 +62,8 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = on "telegram" || on "discord";
-        message = "agents: board-bridge needs Telegram or Discord on, with Justin's user ID (agents.boardBridge.<channel>.userId).";
+        assertion = on "telegram";
+        message = "agents: board-bridge needs Telegram on, with Justin's user ID (agents.boardBridge.telegram.userId).";
       }
       {
         # The board key mustn't reach anything on the LAN, only Paperclip
@@ -76,8 +78,6 @@ in
       "paperclip/board-bridge-key" = { };
     } // lib.optionalAttrs (on "telegram") {
       "board-bridge/telegram-token" = { };
-    } // lib.optionalAttrs (on "discord") {
-      "board-bridge/discord-token" = { };
     };
 
     users.users.board-bridge = {
@@ -87,7 +87,7 @@ in
     users.groups.board-bridge = { };
 
     systemd.services.board-bridge = {
-      description = "Paperclip's questions and approvals for the board, on Telegram and Discord";
+      description = "Paperclip's questions and approvals for the board, on Telegram";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" "podman-paperclip.service" ];
@@ -97,12 +97,10 @@ in
         COMPANY_PREFIX = spec.company.issuePrefix;
         STATE_DIR = stateDir;
         POLL_SECONDS = toString cfg.pollSeconds;
-        # For HTTPS to Telegram and Discord; Python doesn't find the bundle itself.
+        # For HTTPS to Telegram; Python doesn't find the bundle itself.
         SSL_CERT_FILE = config.security.pki.caBundle;
       } // lib.optionalAttrs (on "telegram") {
         TELEGRAM_USER = cfg.telegram.userId;
-      } // lib.optionalAttrs (on "discord") {
-        DISCORD_USER = cfg.discord.userId;
       };
       serviceConfig = {
         ExecStart = "${python}/bin/python3 -I ${./board-bridge/board-bridge.py}";
@@ -114,8 +112,7 @@ in
         # agent-watch reads status.json; state.json is the bridge's alone.
         StateDirectoryMode = "0755";
         LoadCredential = [ "paperclip-key:${config.sops.secrets."paperclip/board-bridge-key".path}" ]
-          ++ lib.optional (on "telegram") "telegram-token:${config.sops.secrets."board-bridge/telegram-token".path}"
-          ++ lib.optional (on "discord") "discord-token:${config.sops.secrets."board-bridge/discord-token".path}";
+          ++ lib.optional (on "telegram") "telegram-token:${config.sops.secrets."board-bridge/telegram-token".path}";
         UMask = "0077";
         NoNewPrivileges = true;
         ProtectSystem = "strict";

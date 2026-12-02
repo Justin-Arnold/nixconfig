@@ -2,7 +2,7 @@
 { pkgs }:
 pkgs.runCommand "board-bridge-tests"
   {
-    # The Python the service runs with, discord.py and all.
+    # The Python the service runs with.
     nativeBuildInputs = [ (import ./python.nix { inherit pkgs; }) ];
   }
   ''

@@ -58,8 +58,8 @@ them, and checks what came back:
             approves it as the board, and the researcher has to wake, comment
             the decision and close the issue. The phone gets both.
 
-With --by-hand, ask and approve wait for Justin to answer from Telegram,
-Discord or Paperclip instead of answering as the board, and say which
+With --by-hand, ask and approve wait for Justin to answer from Telegram
+or Paperclip instead of answering as the board, and say which
 channel the bridge saw the answer come from. The DM can beat any check, so
 they don't assume an order and leave agent-watch's alerts to the automatic
 run. Rejecting the approval ends the stage there, since Paperclip only wakes
@@ -799,7 +799,7 @@ printf 'Authorization: Key %s\n' "$(cat "$key")" \
         alert is left to the automatic run."""
         question = self.appears(issue, researcher, listing, "ask_user_questions")
         bridged = self.bridge(f"i:{question['id']}")
-        print(f"    answer {issue['identifier']}'s question from Telegram, Discord or Paperclip, if you haven't")
+        print(f"    answer {issue['identifier']}'s question from Telegram or Paperclip, if you haven't")
         answered = self.settled(listing, question["id"])
         picked = (((answered.get("result") or {}).get("answers") or [{}])[0].get("optionIds") or [])
         if answered.get("status") != "answered" or not picked:
@@ -855,7 +855,7 @@ printf 'Authorization: Key %s\n' "$(cat "$key")" \
         approval = self.appears(issue, researcher, listing)
         self.requested_by(issue, approval, researcher)
         bridged = self.bridge(f"a:{approval['id']}")
-        print("    approve or reject the approval from Telegram, Discord or Paperclip, if you haven't")
+        print("    approve or reject the approval from Telegram or Paperclip, if you haven't")
         decided = self.settled(listing, approval["id"])
         if decided.get("status") != "approved":
             # Paperclip wakes the agent only on an approval, so the issue would wait forever.
@@ -1145,7 +1145,7 @@ def main():
     ap.add_argument("--only", default=",".join(STAGES), help=f"comma-separated, from {','.join(STAGES)}")
     ap.add_argument("--keep-pr", action="store_true", help="leave the agents' pull requests open")
     ap.add_argument("--by-hand", action="store_true",
-                    help="in ask and approve, wait for you to answer from Telegram, Discord or Paperclip")
+                    help="in ask and approve, wait for you to answer from Telegram or Paperclip")
     ap.add_argument("--timeout-minutes", type=int, default=20, help="how long to wait for each agent run")
     args = ap.parse_args()
     stages = [s.strip() for s in args.only.split(",") if s.strip()]

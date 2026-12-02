@@ -9,7 +9,6 @@
 
   openclaw.concierge = {
     withPaperclipKey = lib.mkForce true;
-    discordUserId = lib.mkForce "100000000000000001";
     telegramUserId = lib.mkForce "100000001";
   };
 }

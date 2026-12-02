@@ -30,10 +30,9 @@
   };
   # Home Assistant's way to the lists.
   agents.lists.enable = lib.mkForce true;
-  # The bridge with both channels, under example user IDs.
+  # The bridge, under an example user ID.
   agents.boardBridge = {
     enable = lib.mkForce true;
     telegram.userId = lib.mkForce "1111";
-    discord.userId = lib.mkForce "222222222222222222";
   };
 }

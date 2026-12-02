@@ -1,4 +1,4 @@
-# The Python board-bridge runs with, and its check tests with. discord.py
-# without voice, which would bring ffmpeg and opus for nothing.
+# The Python board-bridge runs with, and its check tests with: the standard
+# library is all it needs.
 { pkgs }:
-pkgs.python3.withPackages (ps: [ (ps.discordpy.override { withVoice = false; }) ])
+pkgs.python3

@@ -5,7 +5,7 @@
 # or way to change its own setup.
 { config, lib, pkgs, ... }:
 let
-  inherit (config.openclaw.concierge) withPaperclipKey discordUserId telegramUserId;
+  inherit (config.openclaw.concierge) withPaperclipKey telegramUserId;
 
   paperclipMcp = pkgs.callPackage ../../modules/roles/hermes-agents/paperclip-mcp/package.nix { };
   # Enough to file, follow and discuss work, to read what's waiting on
@@ -37,10 +37,6 @@ in
       type = lib.types.bool;
       description = "Whether openclaw/paperclip-key is in SOPS, which gives the concierge its Paperclip tools.";
     };
-    discordUserId = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      description = "Justin's Discord user id. With it, the Discord bot takes his DMs and nothing else.";
-    };
     telegramUserId = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       description = "Justin's Telegram user id. With it, the Telegram bot takes his DMs and nothing else.";
@@ -53,7 +49,6 @@ in
     # here and its bot token is in SOPS.
     openclaw.concierge = {
       withPaperclipKey = true;
-      discordUserId = null;
       telegramUserId = null;
     };
 
@@ -159,9 +154,9 @@ in
           };
         };
 
+        # Discord was declared too until 2026-12-02, when Justin retired it
+        # for Telegram.
         channels = {
-          discord = if discordUserId == null then { enabled = false; }
-            else dm discordUserId "token" "DISCORD_BOT_TOKEN";
           telegram = if telegramUserId == null then { enabled = false; }
             else dm telegramUserId "botToken" "TELEGRAM_BOT_TOKEN";
         };
@@ -172,8 +167,6 @@ in
       "openclaw/gateway-token" = { };
     } // lib.optionalAttrs withPaperclipKey {
       "openclaw/paperclip-key" = { };
-    } // lib.optionalAttrs (discordUserId != null) {
-      "openclaw/discord-token" = { };
     } // lib.optionalAttrs (telegramUserId != null) {
       "openclaw/telegram-token" = { };
     };
@@ -185,8 +178,6 @@ in
         OPENCLAW_GATEWAY_TOKEN=${secret "gateway-token"}
       '' + lib.optionalString withPaperclipKey ''
         PAPERCLIP_AGENT_KEY=${secret "paperclip-key"}
-      '' + lib.optionalString (discordUserId != null) ''
-        DISCORD_BOT_TOKEN=${secret "discord-token"}
       '' + lib.optionalString (telegramUserId != null) ''
         TELEGRAM_BOT_TOKEN=${secret "telegram-token"}
       '';
@@ -196,7 +187,7 @@ in
     warnings =
       lib.optional (!withPaperclipKey)
         "openclaw: the concierge has no Paperclip key yet (withPaperclipKey in hosts/openclaw/openclaw.nix), so it has no tools."
-      ++ lib.optional (discordUserId == null && telegramUserId == null)
-        "openclaw: no chat channels yet; the Control UI is the only way in.";
+      ++ lib.optional (telegramUserId == null)
+        "openclaw: no chat channel yet; the Control UI is the only way in.";
   };
 }

@@ -120,7 +120,7 @@ else
   echo "off (agents.events.enable)"
 fi
 
-section "board-bridge (Telegram and Discord; last_ok within five minutes, and any last_error older than it)"
+section "board-bridge (Telegram; last_ok within five minutes, and any last_error older than it)"
 if [[ $(systemctl show -p LoadState --value board-bridge.service) == loaded ]]; then
   printf '%s, restarts %s\n' "$(systemctl is-active board-bridge)" "$(systemctl show -p NRestarts --value board-bridge)"
   jq -c '{channels, last_ok, last_error, last_error_at, answered, waiting: (.waiting | length)}' /var/lib/board-bridge/status.json 2>&1 | cut -c1-500

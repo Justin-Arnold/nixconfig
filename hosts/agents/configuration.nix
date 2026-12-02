@@ -155,13 +155,12 @@ in
   # (./paperclip-events.nix). Its key on the researcher is in SOPS.
   agents.events.enable = true;
 
-  # The board's questions and approvals as Telegram and Discord DMs
-  # (./board-bridge.nix). Its board key and bot tokens are in SOPS. The
-  # user IDs aren't secret: only presses from these accounts count.
+  # The board's questions and approvals as Telegram DMs (./board-bridge.nix).
+  # Its board key and bot token are in SOPS. The user ID isn't secret: only
+  # presses from this account count.
   agents.boardBridge = {
     enable = true;
     telegram.userId = "8610869785";
-    discord.userId = "178696475692367873";
   };
 
   # Justin's vault on Obsidian Sync, for the agents (./notes.nix). Sync is set
