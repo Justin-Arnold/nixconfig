@@ -17,7 +17,9 @@ mkProxmoxVm {
   # A model every node can run, so live migration works between different
   # Intel generations.
   cpuType = "x86-64-v2-AES";
-  memoryMb = 4096;
+  # The gateway may use 5G of it (hosts/openclaw/openclaw.nix); the rest is
+  # the system's.
+  memoryMb = 6144;
   diskSizeGb = 30;
   # Disk and cloud-init drive both on shared storage, so any node can take over.
   datastore = "nas-shared";

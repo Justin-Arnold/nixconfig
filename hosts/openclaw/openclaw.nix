@@ -57,9 +57,10 @@ in
 
     roles.openclaw = {
       enable = true;
-      # It reached the 2G default within a month of uptime on 2026.10.7.
-      # The VM has 4G.
-      memory = "3G";
+      # It reached the 2G default within a month of uptime on 2026.10.7, and
+      # 2026.11.6 passed 2G on its first day. The VM has 6G
+      # (infra/terranix/hosts/openclaw.nix), leaving 1G for the rest.
+      memory = "5G";
       environmentFiles = [ config.sops.templates."openclaw.env".path ];
       workspaceFiles = {
         "AGENTS.md" = ./workspace/AGENTS.md;
