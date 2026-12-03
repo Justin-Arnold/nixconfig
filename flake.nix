@@ -78,7 +78,6 @@
         agents = "x86_64-linux";
         automation = "x86_64-linux";
         cglt-previews = "x86_64-linux";
-        checkmk = "x86_64-linux";
         dashboard = "x86_64-linux";
         desktop = "x86_64-linux";
         dockhand = "x86_64-linux";

@@ -4,7 +4,6 @@
     [
       ./nodes/ansible.nix
       ./nodes/ollama.nix
-      ./nodes/checkmk.nix
       ./nodes/pangolin-public.nix
       ./nodes/1password-connect.nix
       ./nodes/omada-controller.nix
