@@ -88,13 +88,11 @@
         lab118-services = "x86_64-linux";
         music = "x86_64-linux";
         omada-controller = "x86_64-linux";
-        onepassword-connect = "x86_64-linux";
         openclaw = "x86_64-linux";
         pangolin-newt = "x86_64-linux";
         parallels = "aarch64-linux";
         pr-previews = "x86_64-linux";
         slim7i = "x86_64-linux";
-        terraform-controller = "x86_64-linux";
         vikunja = "x86_64-linux";
         workbench = "x86_64-linux";
       };
