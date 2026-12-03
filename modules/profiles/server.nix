@@ -16,13 +16,11 @@ in
 
     authorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
+      # The operator's key only. The Terraform and Ansible controllers' keys
+      # were dropped on 2026-12-02, when those machines were retired.
       default = [
         # Mac Mini
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA80MbGDPmyq9NruBH2oS0vVzFDXSH0oT+YqxrIW89Da hello@justin-arnold.com"
-        # Terraform Controller
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKTJF6UBOrXQSdBKJqcVdkaLYikLfj6Su+YQ0eXII9vq tf-controller"
-        # Ansible Controller
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHV8PNnNJ9KwJfGC1+Z5AFPPMgW+Vjr0/eHOLg2WIofh ansible-controller"
       ];
       description = "SSH public keys allowed to log in as the server user.";
     };
