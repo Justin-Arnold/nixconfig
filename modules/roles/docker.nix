@@ -123,12 +123,9 @@ in {
       }
     ];
 
-    sops.age.keyFile = lib.mkIf (sops-nix != null && dockhandCfg.enable && dockhandCfg.envFile == null) (
-      lib.mkDefault "/home/justin/.config/sops/age/keys.txt"
-    );
-    sops.defaultSopsFile = lib.mkIf (sops-nix != null && dockhandCfg.enable && dockhandCfg.envFile == null) (
-      lib.mkDefault ../../secrets/secrets.yaml
-    );
+    # The host's own SOPS file and age key supply the token. No default here:
+    # one pointing at secrets/secrets.yaml would need the operator key on the
+    # host, and that key decrypts every secret in nixconfig.
     sops.secrets."dockhand/hawser.env" = lib.mkIf (sops-nix != null && dockhandCfg.enable && dockhandCfg.envFile == null) {
       owner = "root";
       group = "root";

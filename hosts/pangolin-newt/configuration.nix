@@ -21,11 +21,23 @@
     isServer = true;
   };
 
-  sops.age.keyFile = "/home/justin/.config/sops/age/keys.txt";
-  sops.defaultSopsFile = ../../secrets/secrets.yaml;
+  # Upgrades are deliberate: nixos-rebuild from the desktop. The profile's
+  # nightly upgrade has no flake to upgrade from, so it failed every night.
+  profiles.server.autoUpgrade.enable = false;
 
-  sops.secrets."pangolin/newt/id" = {};
-  sops.secrets."pangolin/newt/secret-key" = {};
+  sops = {
+    defaultSopsFile = ../../secrets/hosts/pangolin-newt.yaml;
+    # Dedicated host identity. This VM isn't in infra/terranix, so nothing
+    # installs the key: it was put at this path by hand (Justin's vault,
+    # 02. Areas/Homelab/Hosts/pangolin-newt.md, "Secrets"). The operator key
+    # is never copied to this host.
+    age.keyFile = "/var/lib/sops-nix/key.txt";
+    age.sshKeyPaths = [ ];
+    gnupg.sshKeyPaths = [ ];
+
+    secrets."pangolin/newt/id" = {};
+    secrets."pangolin/newt/secret-key" = {};
+  };
 
   sops.templates."fosrl-newt.env" = {
     content = ''

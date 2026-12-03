@@ -14,7 +14,7 @@ let
   lab118Facts = import ../../hosts/lab118-services/facts.nix;
 in
 {
-  dockhand = proxmox ./hosts/dockhand.nix;
+  dockhand = proxmox ./hosts/dockhand.nix // { hostAgeKey = true; };
   dashboard = proxmox ./hosts/dashboard.nix // { hostAgeKey = true; };
   agents = proxmox ./hosts/agents.nix // { hostAgeKey = true; };
   workbench = proxmox ./hosts/workbench.nix // { hostAgeKey = true; };

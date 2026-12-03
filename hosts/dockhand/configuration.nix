@@ -40,12 +40,19 @@
     tokenSecret = "beszel/agent-token";
   };
 
-  sops.age.keyFile = "/home/justin/.config/sops/age/keys.txt";
-  sops.defaultSopsFile = ../../secrets/secrets.yaml;
-  sops.secrets."dockhand/env" = {
-    owner = "root";
-    group = "root";
-    mode = "0400";
+  sops = {
+    defaultSopsFile = ../../secrets/hosts/dockhand.yaml;
+    # Dedicated host identity, installed by `nix run .#install` with
+    # HOST_AGE_KEY_FILE. The operator key is never copied to this host.
+    age.keyFile = "/var/lib/sops-nix/key.txt";
+    age.sshKeyPaths = [ ];
+    gnupg.sshKeyPaths = [ ];
+
+    secrets."dockhand/env" = {
+      owner = "root";
+      group = "root";
+      mode = "0400";
+    };
   };
 
   systemd.tmpfiles.rules = [

@@ -49,10 +49,17 @@ KEYED_MANIFEST="$T/manifest-keyed.json"
 jq --arg h "$KEYED" '. + {($h): (.dockhand + {hostAgeKey: true})}' "$MANIFEST" >"$KEYED_MANIFEST"
 mkdir -p "$REPO/hosts/$KEYED"
 touch "$REPO/secrets/hosts/$KEYED.yaml"
+# A Proxmox host that installs with the operator key, the flow for a host
+# without `hostAgeKey`. No real host uses it any more, so it's built from
+# dockhand's entry the same way.
+OPERATOR=operator-vm
+OPERATOR_MANIFEST="$T/manifest-operator.json"
+jq --arg h "$OPERATOR" '. + {($h): (.dockhand + {hostAgeKey: false})}' "$MANIFEST" >"$OPERATOR_MANIFEST"
+mkdir -p "$REPO/hosts/$OPERATOR"
 # A Proxmox VM that doesn't run NixOS, built from dockhand's entry the same way.
 APPLIANCE=appliance-vm
 APPLIANCE_MANIFEST="$T/manifest-appliance.json"
-jq --arg h "$APPLIANCE" '. + {($h): (.dockhand + {os: "haos"})}' "$MANIFEST" >"$APPLIANCE_MANIFEST"
+jq --arg h "$APPLIANCE" '. + {($h): (.dockhand + {os: "haos", hostAgeKey: false})}' "$MANIFEST" >"$APPLIANCE_MANIFEST"
 echo "fake private key" >"$T/bootstrap_key"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE test" >"$T/bootstrap_key.pub"
 
@@ -341,8 +348,8 @@ check "switch needs no bootstrap key" rc_is 0
 rm "$REPO/hosts/$KEYED/hardware-configuration.nix"
 
 echo "== proxmox hosts keep their flow"
-run install dockhand
-check "dockhand install still ships the operator key" [ "$(cat "$CALLS/extra-files.list")" = "./home/justin/.config/sops/age/keys.txt" ]
+NIXCONFIG_INFRA_HOSTS="$OPERATOR_MANIFEST" run install "$OPERATOR"
+check "a host without hostAgeKey still ships the operator key" [ "$(cat "$CALLS/extra-files.list")" = "./home/justin/.config/sops/age/keys.txt" ]
 run switch dockhand
 check "proxmox switch exits 0" rc_is 0
 check "proxmox switch still applies terraform first" called_with terraform "apply -input=false"

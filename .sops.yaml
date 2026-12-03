@@ -58,6 +58,16 @@ jellyfin_recipients: &jellyfin_recipients
   - age1x43ql983kcwjzdy6l7d4u4me6jzn0jhjcq3fzwxh9r0x0822694qf89y9z # jellyfin host
   - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
 
+# Same arrangement for dockhand.
+dockhand_recipients: &dockhand_recipients
+  - age1heynuuj5jdt3yv0xeplqsehe0yk76xydkq860r4rka4wj0rdcumqgn57pz # dockhand host
+  - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
+
+# Same arrangement for pangolin-newt.
+pangolin_newt_recipients: &pangolin_newt_recipients
+  - age126wqqtgx0vsnmsx3m3jh0rwdtxthr8mlddxurp7p6qcprk4r730spg9cdc # pangolin-newt host
+  - age1ljfvx33psxcat4wwjpq6u26f5fv9jzntg8z266mhykpxh78upalqxfflz3 # operator
+
 creation_rules:
   - path_regex: ^secrets/hosts/lab118-services\.ya?ml$
     key_groups:
@@ -92,6 +102,12 @@ creation_rules:
   - path_regex: ^secrets/hosts/jellyfin\.ya?ml$
     key_groups:
       - age: *jellyfin_recipients
+  - path_regex: ^secrets/hosts/dockhand\.ya?ml$
+    key_groups:
+      - age: *dockhand_recipients
+  - path_regex: ^secrets/hosts/pangolin-newt\.ya?ml$
+    key_groups:
+      - age: *pangolin_newt_recipients
   - path_regex: ^secrets/.*\.ya?ml$
     key_groups:
       - age: *age_recipients
