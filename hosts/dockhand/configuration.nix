@@ -20,6 +20,11 @@
     isServer = true;
   };
 
+  # Upgrades are deliberate: nix flake update + nix run .#switch. The
+  # profile's nightly upgrade has no flake to upgrade from, so it failed
+  # every night from June to December 2026.
+  profiles.server.autoUpgrade.enable = false;
+
   boot.loader.grub.devices = lib.mkForce [ "/dev/sda" ];
 
   roles.docker = {
