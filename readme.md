@@ -29,7 +29,7 @@ Destroy the managed VM:
 nix run .#destroy -- <host>
 ```
 
-Currently managed hosts: `dockhand`, `pr-previews`, `dashboard`, `agents`, `workbench`, `openclaw`, `inference`, `cglt-previews`, `forge` (Proxmox) and `lab118-services` (Contabo).
+Currently managed hosts: `dockhand`, `dashboard`, `agents`, `workbench`, `openclaw`, `inference`, `cglt-previews`, `forge` (Proxmox) and `lab118-services` (Contabo).
 
 The code's comments say what each part does. The rest of what's known about a
 host, like its install steps, secrets, backups and the settings made by hand
@@ -80,7 +80,7 @@ reaches sshd's port 2222, where `preview-deploy` can only run `preview-ctl`.
 There's no runner on the host. It's built like `automation` (its own age
 key) but isn't HA: it stays on proxmox4's local ZFS storage with the `host`
 CPU type, for speed. It's fenced off from the rest of the LAN because deploy
-jobs are root there. It replaces `pr-previews` at cutover.
+jobs are root there. It replaced the older `pr-previews` host.
 
 ### Git forge
 

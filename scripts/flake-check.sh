@@ -17,9 +17,8 @@
 set -u
 
 # These no longer evaluate and wait to be fixed or removed. A host that
-# breaks and isn't listed here fails the check. pr-previews still pins
-# pnpm_9, which nixpkgs dropped in November 2026.
-legacy=(omada-controller parallels pr-previews)
+# breaks and isn't listed here fails the check.
+legacy=(omada-controller parallels)
 
 usage="usage: scripts/flake-check.sh [eval|checks|darwin [name...] | all]"
 part=${1:-all}
