@@ -95,6 +95,8 @@
   modules.apps.jellyfin-desktop.enable = true;
   # Where the lab's agents reach Justin (board-bridge and the concierge).
   modules.apps.telegram-desktop.enable = true;
+  # Remaps the keyboard. Zen can't do it at usevia.app, having no WebHID.
+  modules.apps.via.enable = true;
   # Dual-pane file managers with saved remote connections, on trial.
   modules.apps.dolphin.enable = true;
   modules.apps.phyle.enable = true;
