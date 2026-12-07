@@ -27,6 +27,21 @@ in
         enable = true;
       };
     })
+
+    (lib.mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isLinux) {
+      # The app only talks to the browser extension in browsers it knows, and
+      # Zen isn't one: without this list, 1Password's BrowserSupport log says
+      # Zen "isn't a supported browser" and the extension in Zen can't fill
+      # from the unlocked app. Each line is a browser's executable name (Zen's
+      # is `zen`). 1Password wants the file owned by root with mode 0755, so
+      # it's copied into /etc rather than linked from the store.
+      environment.etc."1password/custom_allowed_browsers" = {
+        text = ''
+          zen
+        '';
+        mode = "0755";
+      };
+    })
   ];
 
 
