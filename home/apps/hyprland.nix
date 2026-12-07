@@ -195,8 +195,16 @@ in
   # themes from its data folder, not its config folder: a theme name it
   # can't find falls back to its own default. It restarts when the theme
   # changes, as it does for programs.vicinae.themes.
+  #
+  # It also restarts when the system's or the user's packages change: it
+  # keeps the app list it read at start, and a rebuild swaps those profiles
+  # whole, which it doesn't notice, so newly installed apps were missing.
   xdg.dataFile."vicinae/themes/gneiss.toml".source = gneiss.vicinae;
-  systemd.user.services.vicinae.Unit.X-Restart-Triggers = [ "${gneiss.vicinae}" ];
+  systemd.user.services.vicinae.Unit.X-Restart-Triggers = [
+    "${gneiss.vicinae}"
+    "${osConfig.system.path}"
+    "${config.home.path}"
+  ];
 
   wayland.windowManager.hyprland = {
     enable = true;
