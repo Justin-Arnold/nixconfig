@@ -81,6 +81,13 @@
     localNetworkGameTransfers.openFirewall = true; # Open ports in the firewall for Steam Local Network Game Transfers
   };
 
+  # World of Warcraft, through Battle.net under the same Proton-GE.
+  modules.apps.battlenet.enable = true;
+  # WoW's addons, from CurseForge and the other addon sites.
+  modules.apps.wowup-cf.enable = true;
+  # Elder Scrolls Online's addons, from ESOUI.
+  modules.apps.minion.enable = true;
+
   ##############################################################
   ## Apps
   ##############################################################
