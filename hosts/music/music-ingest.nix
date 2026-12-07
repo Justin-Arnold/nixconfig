@@ -8,15 +8,20 @@
 #   deleted:
 #     unmatched/   beets couldn't match it to MusicBrainz with confidence
 #     skipped/     a copy no better than the one the library has
-#     replaced/    the library's old copy, after a better one came in
+#     replaced/    the library's old copy, after a better one came in. A
+#                  reimport of the library copies every file it retags here
+#                  too.
 #     corrupt/     the file doesn't decode
 #     extras/      non-audio files that came with an album
-#     reports/     one JSON report per run that did something
+#   A folder there stays only while it holds something, so what's there is
+#   what waits for review. Each run's report stays on this host, in
+#   /var/lib/music-ingest/runs/<run>/report.json, for 30 days.
 # - Downloads that aren't music go to Media/Unsorted.
 #
 # Run beets by hand with `music-beet` (as root): it takes the same lock and
-# config as the service, for example `music-beet import music-review/unmatched/...`
-# to match something interactively.
+# config as the service. That config imports quietly and never prompts, so
+# to file something from music-review, give beets its MusicBrainz ID:
+# `music-beet import -s -S <recording ID> <file>`.
 #
 # Its secrets, all in secrets/hosts/music.yaml:
 #   music-ingest/kuma-push-url    the Kuma push monitor for the runs

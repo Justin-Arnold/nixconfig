@@ -19,8 +19,12 @@
   5. Sends what's left to MEDIA/music-review: unmatched/ for what beets
      couldn't match, skipped/ for worse copies of what the library has,
      corrupt/ and extras/. Nothing is deleted.
-  6. Writes a report, asks Navidrome to scan if anything was filed, asks
-     for explo-rebuild if songs Explo fetched were filed, and tells Kuma.
+  6. Writes a report in its run folder, STATE/runs/<run>/report.json, asks
+     Navidrome to scan if anything was filed, asks for explo-rebuild if
+     songs Explo fetched were filed, and tells Kuma.
+  Each run first removes the folders in music-review that have been empty
+  for SETTLE_MINUTES, so every folder there holds something to review, and
+  the run folders older than KEEP_RUNS_DAYS that hold only their report.
 `index`: adds the library as it stands to beets, in place, without
   changing a file, so duplicates are checked against it. It runs once,
   before the first `run`.
@@ -297,11 +301,40 @@ def size(path):
 
 
 def prune_empty(root, now, settle_seconds):
+    """Remove the empty folders under root, not root itself, that haven't
+    changed for settle_seconds. Their times are read before any removal,
+    since removing a folder changes its parent's, so a chain of empty
+    folders goes in one pass."""
     root = pathlib.Path(root)
-    for directory in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+    folders = sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True)
+    settled = set()
+    for directory in folders:
         try:
-            if not any(directory.iterdir()) and now - directory.stat().st_mtime >= settle_seconds:
+            if now - directory.stat().st_mtime >= settle_seconds:
+                settled.add(directory)
+        except OSError:
+            pass
+    for directory in folders:
+        try:
+            if directory in settled and not any(directory.iterdir()):
                 directory.rmdir()
+        except OSError:
+            pass
+
+
+def prune_runs(runs, now, keep_seconds):
+    """Remove the run folders whose report is older than keep_seconds and
+    that hold no other file. A run that failed has no report and keeps its
+    files in its folder for a person to look at, so its folder stays."""
+    runs = pathlib.Path(runs)
+    for folder in sorted(runs.iterdir()) if runs.exists() else []:
+        report = folder / "report.json"
+        try:
+            if not report.is_file() or now - report.stat().st_mtime < keep_seconds:
+                continue
+            if any(p != report and not p.is_dir() for p in folder.rglob("*")):
+                continue
+            shutil.rmtree(folder)
         except OSError:
             pass
 
@@ -330,6 +363,8 @@ def run():
     held = lock(state)
 
     now = time.time()
+    prune_empty(pathlib.Path(media, REVIEW), now, settle)
+    prune_runs(pathlib.Path(state, "runs"), now, KEEP_RUNS_DAYS * 86400)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
     journal = subprocess.run(
         ["journalctl", "-u", env("EXPLO_UNIT"), "--since", "-14 days", "-o", "cat", "--no-pager"],
@@ -409,12 +444,9 @@ def run():
     report["imported"] = taken_audio - leftover_audio
     report["from_explo"] = len(explo_taken)
     prune_empty(downloads, now, settle)
-    prune_empty(work, 0, 0)
+    prune_empty(work, time.time(), 0)
     work.mkdir(parents=True, exist_ok=True)
     (work / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    reports = review / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
-    (reports / f"{stamp}.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
 
     if report["imported"]:
         navidrome_scan()

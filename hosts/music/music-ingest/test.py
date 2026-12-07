@@ -214,6 +214,49 @@ class Ingest(unittest.TestCase):
         report = {"imported": 3, "replaced": 1, "unmatched": 2, "skipped": 0, "corrupt": 0, "other": 0}
         self.assertEqual(ingest.summary(report), "3 filed, 1 replaced, 2 unmatched")
 
+    def test_prune_empty(self):
+        """Settled empty folders go in one pass, a chain of them included;
+        fresh ones, full ones and the root itself stay."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp, "music-review")
+            chain = root / "unmatched" / "2026-12-07_004742" / "Album"
+            fresh = root / "skipped" / "2026-12-07_010000"
+            full = root / "corrupt" / "2026-12-01_013926"
+            for folder in (chain, fresh, full):
+                folder.mkdir(parents=True)
+            (full / "a.flac").write_bytes(b"audio")
+            for folder in (chain, chain.parent, chain.parent.parent, root / "skipped", full, full.parent):
+                os.utime(folder, (1_000, 1_000))
+            now = fresh.stat().st_mtime + 60
+            ingest.prune_empty(root, now, 600)
+            left = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+            self.assertEqual(left, ["corrupt", "corrupt/2026-12-01_013926", "corrupt/2026-12-01_013926/a.flac",
+                                    "skipped", "skipped/2026-12-07_010000"])
+            self.assertTrue(root.is_dir())
+
+    def test_prune_runs(self):
+        """An old run with only its report, and empty folders, goes. A fresh
+        one stays, and so does a failed one, which keeps its files and has
+        no report."""
+        day = 86400
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = pathlib.Path(tmp, "runs")
+            for name in ("old", "fresh", "failed", "old-with-files"):
+                (runs / name).mkdir(parents=True)
+            for name in ("old", "fresh", "old-with-files"):
+                (runs / name / "report.json").write_text("{}")
+            (runs / "old" / "singles" / "Album").mkdir(parents=True)
+            (runs / "failed" / "albums").mkdir()
+            (runs / "failed" / "albums" / "a.flac").write_bytes(b"audio")
+            (runs / "old-with-files" / "albums").mkdir()
+            (runs / "old-with-files" / "albums" / "a.flac").write_bytes(b"audio")
+            now = (runs / "fresh" / "report.json").stat().st_mtime
+            for name in ("old", "old-with-files"):
+                os.utime(runs / name / "report.json", (now - 31 * day, now - 31 * day))
+            os.utime(runs / "failed", (now - 31 * day, now - 31 * day))
+            ingest.prune_runs(runs, now, 30 * day)
+            self.assertEqual(sorted(p.name for p in runs.iterdir()), ["failed", "fresh", "old-with-files"])
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]], verbosity=2)
