@@ -47,6 +47,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     p99.url = "github:Justin-Arnold/p99";
+    # Phyle, Justin's dual-pane file manager, built from its own flake.
+    phyle = {
+      url = "github:Justin-Arnold/phyle";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     # The agents VM's Hermes instances (roles.hermesAgents), pinned to a
     # release. Its own nixpkgs builds it; home-manager is only for its checks.
