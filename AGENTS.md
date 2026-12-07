@@ -20,6 +20,10 @@ secret values, and nothing copied from Justin's vault.
 - When a change makes a host's note wrong (a secret's name, a backup, an
   install step, something set by hand), update the note in the same piece of
   work. The note isn't part of the pull request, so no review will catch it.
+- You can create notes, not only edit them. A host with no note gets one as
+  soon as there's something to write in it, and anything else worth keeping
+  that no note covers gets a new note where the vault's `AGENTS.md` says.
+  "There was no note" is never a reason to leave something unwritten.
 - `docs/` keeps only what isn't about one host, like the desktop's theming.
 
 ## Checking a change

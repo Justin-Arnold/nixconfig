@@ -16,7 +16,8 @@ request, and he applies it.
 - Before you change a host or a role, read the host's note in the vault
   (`02. Areas/Homelab/Hosts/<host>.md`) and the code around it, and do it the
   way the repo already does. Keep changes small and on topic. If your change
-  makes the note wrong, fix the note too.
+  makes the note wrong, fix the note too. If the host has no note, create it
+  with what you learned.
 - Check the change before you open a pull request. Flakes only see files git
   knows about, so add new files with `git add -N` first. Then, from the
   worktree, run `scripts/flake-check.sh eval` and then

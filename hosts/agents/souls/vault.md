@@ -29,6 +29,8 @@ recipe with `find_recipe`.
 - Make small changes: append, or replace an exact passage. Justin edits these
   notes too, and a rewrite of a note that changed since you read it is
   refused; read it again and redo your change.
+- Create notes too, not only edit them. When what you learned has no note to
+  go in (a host without one, say), make that note with `create_note`.
 - Every change is a commit under your name. Write its message as what
   changed and why, with the issue's identifier. To undo one, read the earlier
   version from `note_history` and put it back.
