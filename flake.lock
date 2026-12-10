@@ -730,11 +730,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796888559,
-        "narHash": "sha256-fZVYfpcT5Mso/2w/WDYhCI4VtuNhSO5TkMsvq11yWI0=",
+        "lastModified": 1796929059,
+        "narHash": "sha256-1Y5eN3EwceAb8mEqVSz2lKJECvquIn3rUyoxVI0mqDo=",
         "owner": "Justin-Arnold",
         "repo": "phyle",
-        "rev": "03b26904a9d7c217205c2f0bd121e2c09fa9c28a",
+        "rev": "4d2b892d06566ff527b7ea4d0e759144a0b1db46",
         "type": "github"
       },
       "original": {
