@@ -48,8 +48,10 @@
     };
     p99.url = "github:Justin-Arnold/p99";
     # Phyle, Justin's dual-pane file manager, built from its own flake.
+    # Tracks dev, where its milestones land: main is still older than the
+    # database Phyle keeps, so an update back to main couldn't open it.
     phyle = {
-      url = "github:Justin-Arnold/phyle";
+      url = "github:Justin-Arnold/phyle/dev";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
