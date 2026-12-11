@@ -32,12 +32,10 @@ in
   ############################################################
   ## Hardware
   ############################################################
-  # COSMIC turns these on too, but the laptop shouldn't rely on it
   hardware.bluetooth.enable = true;
-  services.libinput.enable = true;
 
   # brightnessctl's udev rule lets the video group change the backlights
-  environment.systemPackages = [ pkgs.brightnessctl pkgs.playerctl ];
+  environment.systemPackages = [ pkgs.brightnessctl ];
   services.udev.packages = [ pkgs.brightnessctl ];
   users.users.${username}.extraGroups = [ "video" ];
 

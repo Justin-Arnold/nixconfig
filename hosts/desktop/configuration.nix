@@ -65,7 +65,7 @@
     "L+ /usr/libexec/virtiofsd - - - - ${pkgs.virtiofsd}/bin/virtiofsd"
   ];
 
-  # Networking, the COSMIC greeter and audio are in modules/profiles/desktop.nix
+  # Networking, login and audio are in modules/profiles/desktop.nix
   #services.xserver.enable = true;
   #services.xserver.displayManager.gdm.enable = true;
   #services.xserver.desktopManager.gnome.enable = true;

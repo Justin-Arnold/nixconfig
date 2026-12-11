@@ -15,6 +15,7 @@ in
     libsForQt5.qtstyleplugin-kvantum
     doublecmd
     grimblast
+    playerctl
   ];
 
   qt = {
@@ -36,11 +37,20 @@ in
   networking.networkmanager.enable = true;
 
   ############################################################
-  ## Login and sessions
+  ## Desktop services
   ############################################################
-  # COSMIC's greeter, and COSMIC as a second session next to Hyprland
-  services.displayManager.cosmic-greeter.enable = true;
-  services.desktopManager.cosmic.enable = true;
+  # Used to come from COSMIC. The login screen is desktopEnvironments/greeter.nix.
+
+  # Claude, VS Code, Slack, Phyle, gh and doppler keep their secrets here.
+  # 1Password is my SSH agent, so not this one.
+  services.gnome.gnome-keyring.enable = true;
+  services.gnome.gcr-ssh-agent.enable = false;
+
+  # Trash and USB drives in GTK file pickers
+  services.gvfs.enable = true;
+
+  # libinput's udev rules, for touchpads
+  services.libinput.enable = true;
 
   ############################################################
   ## Audio
