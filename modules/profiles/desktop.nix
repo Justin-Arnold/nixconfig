@@ -45,6 +45,10 @@ in
   # 1Password is my SSH agent, so not this one.
   services.gnome.gnome-keyring.enable = true;
   services.gnome.gcr-ssh-agent.enable = false;
+  # Electron apps only use the keyring on desktops they know, and Hyprland
+  # isn't one, so they store secrets in plain text and warn about it. Claude's
+  # launcher turns this into --password-store. VS Code's is in its own module.
+  environment.sessionVariables.CLAUDE_PASSWORD_STORE = "gnome-libsecret";
 
   # Trash and USB drives in GTK file pickers
   services.gvfs.enable = true;

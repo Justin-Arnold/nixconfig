@@ -20,7 +20,10 @@ in
 
   mkNixos = name: system: lib.nixosSystem {
     inherit system specialArgs;
-    modules = [ ../hosts/${name}/configuration.nix ];
+    modules = [
+      ../hosts/${name}/configuration.nix
+      { systemProfile.flakeName = name; }
+    ];
   };
 
   mkDarwin = name: system: inputs.darwin.lib.darwinSystem {
@@ -30,6 +33,7 @@ in
       inputs.nix-homebrew.darwinModules.nix-homebrew
       inputs.home-manager.darwinModules.home-manager
       ../hosts/${name}/configuration.nix
+      { systemProfile.flakeName = name; }
     ];
   };
 }

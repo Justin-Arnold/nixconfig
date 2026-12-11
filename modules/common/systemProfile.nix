@@ -47,16 +47,14 @@ in
           then "/Users/${user}"
           else "/home/${user}";
     };
-    nixconfigDirectory = lib.mkOption {
+    flakeName = lib.mkOption {
       type = lib.types.str;
-      description = "Where this host keeps its checkout of nixconfig, which the `nr` alias rebuilds it from.";
-      default =
-        let
-          home = config.systemProfile.homeDirectory;
-        in
-          if pkgs.stdenv.hostPlatform.isDarwin
-          then "${home}/Code/personal/nixconfig"
-          else "${home}/nixconfig";
+      description = ''
+        This host's name in the flake, which `nr` switches it to. flake/builders.nix
+        sets it. Not always the hostname: parallels calls itself mac-parallels.
+      '';
+      default = config.systemProfile.hostname;
+      defaultText = lib.literalExpression "config.systemProfile.hostname";
     };
     timeZone = lib.mkOption {
       type = lib.types.str;
