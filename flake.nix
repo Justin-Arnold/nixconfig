@@ -98,11 +98,9 @@
         openclaw = "x86_64-linux";
         pangolin-newt = "x86_64-linux";
         parallels = "aarch64-linux";
-        slim7i = "x86_64-linux";
         workbench = "x86_64-linux";
       };
       darwinConfigurations = lib.mapAttrs mkDarwin {
-        macbook16 = "aarch64-darwin";
         macmini = "aarch64-darwin";
       };
 
