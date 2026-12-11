@@ -13,6 +13,9 @@ in
   config = lib.mkIf osConfig.systemProfile.hasGui {
     programs.vscode = {
       enable = true;
+      # Electron doesn't know Hyprland, so point it at gnome-keyring itself
+      package = lib.mkIf (osConfig.services.gnome.gnome-keyring.enable or false)
+        (pkgs.vscode.override { commandLineArgs = "--password-store=gnome-libsecret"; });
       mutableExtensionsDir = false;
       profiles.default = {
         extensions = with pkgs.vscode-extensions; [
