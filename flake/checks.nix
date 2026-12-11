@@ -8,7 +8,7 @@ let
   # The hosts with an eval-test.nix: the real host with example values for
   # parts it doesn't have set up yet, so those parts and their assertions
   # evaluate too. The real hosts themselves are evaluated by
-  # `scripts/flake-check.sh eval`. Built once and shared by both systems' checks.
+  # `scripts/flake-check.sh eval`. Built once and shared by every system's checks.
   examples = lib.genAttrs [
     "agents"
     "cglt-previews"
