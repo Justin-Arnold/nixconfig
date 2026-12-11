@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks this flake the way `nix flake check` would if every host still
-# evaluated, without building any host. Runs on the Mac, on workbench and in
-# CI, from anywhere in the repo.
+# evaluated, without building any host. Runs on the Macs, on the MacBook on
+# Asahi, on workbench and in CI, from anywhere in the repo.
 #
 #   scripts/flake-check.sh eval [host...]     every NixOS host evaluates, except the legacy ones below
 #   scripts/flake-check.sh checks [check...]  every checks.<this system> attribute builds
@@ -66,10 +66,16 @@ run() {
 }
 
 # The attribute names under one of the flake's outputs, or the names given
-# if they're all there.
+# if they're all there. Fails if Nix can't list them or there are none, so a
+# part that checked nothing never counts as passed.
 pick() {
-  local output=$1 all name
-  all=$(nix eval --json "$output" --apply builtins.attrNames | tr -d '[]"' | tr ',' ' ') || return 1
+  local output=$1 json all name
+  json=$(nix eval --json "$output" --apply builtins.attrNames) || return 1
+  all=$(tr -d '[]"' <<<"$json" | tr ',' ' ')
+  if [[ -z ${all// /} ]]; then
+    echo "$output is empty" >&2
+    return 1
+  fi
   if (( ${#names[@]} == 0 )); then
     echo "$all"
     return
@@ -106,10 +112,19 @@ fi
 if has checks; then
   echo "== checks"
   system=$(nix eval --impure --raw --expr builtins.currentSystem) || exit 2
-  checks=$(pick ".#checks.$system") || exit 2
-  for check in $checks; do
-    run "$check" nix build --no-link ".#checks.$system.$check"
-  done
+  # A system missing from `systems` in flake.nix has no checks at all, which
+  # is a failure here, not a pass with nothing built.
+  have=$(nix eval --json .#checks --apply builtins.attrNames) || exit 2
+  if [[ $have != *"\"$system\""* ]]; then
+    printf 'FAIL  %-40s no checks for this system\n' "checks.$system"
+    echo "      flake.nix has checks only for: $(tr -d '[]"' <<<"$have" | tr ',' ' ')"
+    failed+=("checks.$system")
+  else
+    checks=$(pick ".#checks.$system") || exit 2
+    for check in $checks; do
+      run "$check" nix build --no-link ".#checks.$system.$check"
+    done
+  fi
 fi
 
 echo
