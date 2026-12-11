@@ -14,6 +14,14 @@
     };
     nix-homebrew.url = "github:zhaofengli-wip/nix-homebrew";
 
+    # Asahi kernel and boot stuff for the macbook. On main instead of a release
+    # since main loads the firmware from the ESP at boot, so no --impure and
+    # Apple's firmware never ends up in this repo.
+    nixos-apple-silicon = {
+      url = "github:nix-community/nixos-apple-silicon";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Secrets and disk layouts on the hosts.
     sops-nix.url = "github:Mic92/sops-nix";
     disko = {
@@ -72,7 +80,8 @@
     let
       inherit (nixpkgs) lib;
 
-      # What the checks and the provisioning apps are built for.
+      # What the checks and provisioning apps build for. No aarch64-linux, the
+      # macbook doesn't run CI and gets its provisioning tools from home-manager.
       systems = [ "aarch64-darwin" "x86_64-linux" ];
 
       inherit (import ./flake/builders.nix { inherit inputs systems; }) pkgsFor mkNixos mkDarwin;
@@ -93,6 +102,7 @@
         inference = "x86_64-linux";
         jellyfin = "x86_64-linux";
         lab118-services = "x86_64-linux";
+        macbook = "aarch64-linux";
         music = "x86_64-linux";
         omada-controller = "x86_64-linux";
         openclaw = "x86_64-linux";

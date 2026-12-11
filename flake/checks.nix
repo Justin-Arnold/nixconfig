@@ -39,6 +39,11 @@ lib.genAttrs systems (system:
       inherit pkgs;
       data = hyprlandData "desktop";
     };
+    # Same test with the macbook's setup: one screen and the laptop binds
+    hyprland-hotkeys-laptop = import ../home/apps/hyprland-hotkeys/check.nix {
+      inherit pkgs;
+      data = hyprlandData "macbook";
+    };
     agent-watch = import ../hosts/agents/agent-watch/check.nix { inherit pkgs; };
     agent-costs = import ../hosts/agents/agent-costs/check.nix { inherit pkgs; };
     lab-health = import ../hosts/agents/lab-health/check.nix { inherit pkgs; };
