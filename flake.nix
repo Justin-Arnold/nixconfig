@@ -80,9 +80,9 @@
     let
       inherit (nixpkgs) lib;
 
-      # What the checks and provisioning apps build for. No aarch64-linux, the
-      # macbook doesn't run CI and gets its provisioning tools from home-manager.
-      systems = [ "aarch64-darwin" "x86_64-linux" ];
+      # What the checks and provisioning apps build for. CI doesn't run on the
+      # macbook, but I work from it, so its checks have to build there too.
+      systems = [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
 
       inherit (import ./flake/builders.nix { inherit inputs systems; }) pkgsFor mkNixos mkDarwin;
       provisioning = import ./flake/provisioning.nix { inherit inputs lib systems pkgsFor; };
