@@ -88,6 +88,17 @@ in {
       StrictHostKeyChecking = "yes";
       UserKnownHostsFile = "${forgeKnownHosts}";
     };
+    # Satchel staging, where `pnpm run satchel init` seeds the local database
+    # and filestore. init appends this block to ~/.ssh/config itself unless a
+    # `Host satchel-staging` is already there, and this file is read-only.
+    # The values match satchel-manager.ts in the CGLT monorepo.
+    settings.satchel-staging = lib.mkIf osConfig.systemProfile.forCglt {
+      HostName = "3.13.90.206";
+      User = "ubuntu";
+      IdentityFile = "~/.ssh/satchel-staging-ssh";
+      IdentitiesOnly = true;
+      StrictHostKeyChecking = "accept-new";
+    };
   };
 
   #######################

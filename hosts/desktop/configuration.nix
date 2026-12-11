@@ -7,6 +7,7 @@
       ../../modules/common
       ../../modules/platforms/nixos
       ../../modules/profiles/desktop.nix
+      ../../modules/roles/docker.nix
     ];
 
   ############################################################
@@ -98,6 +99,17 @@
   modules.apps.wowup-cf.enable = true;
   # Elder Scrolls Online's addons, from ESOUI.
   modules.apps.minion.enable = true;
+
+  ##############################################################
+  ## Development
+  ##############################################################
+  # Satchel's local PHP app and MySQL run in Docker Compose, started by
+  # `pnpm run satchel start` from the CGLT monorepo's dev shell.
+  roles.docker = {
+    enable = true;
+    # A workstation, not a host Dockhand manages.
+    dockhandManaged.enable = false;
+  };
 
   ##############################################################
   ## Apps
