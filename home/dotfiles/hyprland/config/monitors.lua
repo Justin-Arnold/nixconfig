@@ -1,29 +1,25 @@
 -- https://wiki.hypr.land/Configuring/Basics/Monitors/
 
+-- Monitors come from systemProfile.displays. Battery Saver switches to
+-- power_saver_mode where there is one.
 local displays = require("hyprland.data.displays")
+local power = require("hyprland.config.power")
 
--- Center Monitor
-hl.monitor({
-    output   = displays.center.desc,
-    mode     = "preferred",
-    position = "0x0",
-    scale    = "1",
-})
+for _, monitor in ipairs(displays.monitors) do
+    hl.monitor({
+        output   = monitor.output,
+        mode     = power.saver and monitor.power_saver_mode or monitor.mode,
+        position = monitor.position,
+        scale    = monitor.scale,
+    })
+end
 
--- Left Monitor
+-- Anything else that gets plugged in
 hl.monitor({
-    output   = displays.left.desc,
+    output   = "",
     mode     = "preferred",
-    position = "-2048x-300",
-    scale    = "1.25",
-})
-
--- Right Monitor
-hl.monitor({
-    output   = displays.right.desc,
-    mode     = "preferred",
-    position = "3440x-400",
-    scale    = "1.25",
+    position = "auto",
+    scale    = "auto",
 })
 
 -- XWayland apps draw at 1x and get stretched on the 1.25-scaled side

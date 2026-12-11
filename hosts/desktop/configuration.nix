@@ -17,13 +17,41 @@
     stateVersion = "24.05";
     hasGui = true;
     forCglt = true;
+
+    # Ultrawide in the middle, DualUps on the sides
+    displays = [
+      {
+        name = "center";
+        output = "desc:LG Electronics LG ULTRAWIDE 404NTAB6S472";
+        position = "0x0";
+        scale = "1";
+        wallpaper = "center";
+      }
+      {
+        name = "left";
+        output = "desc:LG Electronics LG SDQHD 301NTTQ2C937";
+        position = "-2048x-300";
+        scale = "1.25";
+        wallpaper = "left";
+      }
+      {
+        name = "right";
+        output = "desc:LG Electronics LG SDQHD 303NTSUCB374";
+        position = "3440x-400";
+        scale = "1.25";
+        wallpaper = "right";
+      }
+    ];
+    workspaceGroups = [
+      { name = "center"; display = "center"; workspaces = [ 1 2 3 ]; }
+      { name = "left"; display = "left"; workspaces = [ 4 5 6 ]; }
+      { name = "right"; display = "right"; workspaces = [ 7 8 9 ]; }
+    ];
   };
 
   ############################################################
   ## Boot Configuration
   ############################################################
-  boot.loader.systemd-boot.enable = true;
-  boot.loader.efi.canTouchEfiVariables = true;
   boot.loader.timeout = 5;
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
@@ -37,31 +65,14 @@
     "L+ /usr/libexec/virtiofsd - - - - ${pkgs.virtiofsd}/bin/virtiofsd"
   ];
 
-  ############################################################
-  ## Networking
-  ############################################################
-  networking.networkmanager.enable = true;
-
-  #############################################################
-  ## GUI/Display Manager
-  #############################################################
-  services.displayManager.cosmic-greeter.enable = true;
-  services.desktopManager.cosmic.enable = true;
+  # Networking, the COSMIC greeter and audio are in modules/profiles/desktop.nix
   #services.xserver.enable = true;
   #services.xserver.displayManager.gdm.enable = true;
   #services.xserver.desktopManager.gnome.enable = true;
+
   ##############################################################
   ## Audio
   ##############################################################
-  services.pulseaudio.enable = false;
-  security.rtkit.enable = true;
-  services.pipewire = {
-    enable = true;
-    alsa.enable = true;
-    alsa.support32Bit = true;
-    pulse.enable = true;
-  };
-
   # Clips on Super + F1 … F9, into the "Mic + Soundboard" input for game chat
   # (modules/roles/soundboard.nix). The mic is the Scarlett's input 1.
   roles.soundboard = {

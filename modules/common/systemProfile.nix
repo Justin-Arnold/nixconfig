@@ -102,6 +102,66 @@ in
       default = palettes.${config.systemProfile.theme};
       defaultText = lib.literalMD "the colors in `themes/<theme>.toml`";
     };
+    displays = lib.mkOption {
+      description = "This host's monitors, main one first. Anything not listed gets its preferred mode and auto placement.";
+      default = [ ];
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          name = lib.mkOption {
+            type = lib.types.str;
+            description = "What workspaceGroups call it.";
+          };
+          output = lib.mkOption {
+            type = lib.types.str;
+            example = "desc:LG Electronics LG ULTRAWIDE 404NTAB6S472";
+            description = "Hyprland's name for it, a connector like eDP-1 or desc:<description>.";
+          };
+          mode = lib.mkOption {
+            type = lib.types.str;
+            default = "preferred";
+            description = "Resolution@refresh, or preferred, highrr or highres.";
+          };
+          powerSaverMode = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            example = "preferred@60";
+            description = "Mode to use in Battery Saver, on laptops.";
+          };
+          position = lib.mkOption {
+            type = lib.types.str;
+            default = "auto";
+          };
+          scale = lib.mkOption {
+            type = lib.types.str;
+            default = "auto";
+          };
+          wallpaper = lib.mkOption {
+            type = lib.types.nullOr (lib.types.enum [ "left" "center" "right" ]);
+            default = null;
+            description = "Which cut of the Gneiss wallpaper it gets. null gets the center one.";
+          };
+        };
+      });
+    };
+    workspaceGroups = lib.mkOption {
+      description = "Workspaces on Super + 1, 2, 3, one group per key. A group with a display stays on that monitor, one without follows focus.";
+      default = [
+        { name = "first"; workspaces = [ 1 2 3 ]; }
+        { name = "second"; workspaces = [ 4 5 6 ]; }
+        { name = "third"; workspaces = [ 7 8 9 ]; }
+      ];
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          name = lib.mkOption { type = lib.types.str; };
+          display = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Name of one of the displays.";
+          };
+          workspaces = lib.mkOption { type = lib.types.listOf lib.types.int; };
+        };
+      });
+    };
     stateVersion = lib.mkOption {
       type = lib.types.str;
       description = "The NixOS state version, indicating the system's configuration version.";
@@ -116,6 +176,11 @@ in
     hasGui = lib.mkOption {
       type = lib.types.bool;
       description = "Indicates if the system has a graphical user interface (GUI).";
+      default = false;
+    };
+    isLaptop = lib.mkOption {
+      type = lib.types.bool;
+      description = "Set by modules/profiles/laptop.nix.";
       default = false;
     };
     forCglt = lib.mkOption {

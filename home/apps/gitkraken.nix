@@ -4,7 +4,8 @@
 # so this file is a little more cumbersome to ensure we pass
 # the required flag to the program to make sure it matches our
 # desired UI scaling. Linux only: the desktop entry doesn't exist on
-# darwin, and the Macs don't install GitKraken.
+# darwin, and the Macs don't install GitKraken. There's no arm64 Linux
+# build either, so the macbook goes without.
 
 let
   gitkrakenScaled = pkgs.symlinkJoin {
@@ -19,7 +20,8 @@ let
     '';
   };
 in {
-  config = lib.mkIf (osConfig.systemProfile.hasGui && !osConfig.systemProfile.isDarwin) {
+  config = lib.mkIf (osConfig.systemProfile.hasGui && !osConfig.systemProfile.isDarwin
+    && lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.gitkraken) {
     home.packages = [
       gitkrakenScaled
     ];

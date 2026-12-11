@@ -1,8 +1,10 @@
 -- Loads the whole Hyprland config against a stand-in for Hyprland's Lua API
 -- and checks the hotkey hints: that every bind has a description, what the
--- hint says for a set of held modifiers, and when it shows and hides.
+-- hint says for a set of held modifiers, and when it shows and hides. Also
+-- the host's monitors, workspace groups and laptop binds.
 --
 -- usage: lua test.lua <dir holding hyprland/init.lua>
+-- POWER_MODE=power-saver runs the Battery Saver checks instead
 
 local root = assert(arg[1], "usage: lua test.lua <config dir>")
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
@@ -26,6 +28,8 @@ local anything = setmetatable({}, {
 })
 
 local binds, handlers, timers, notifications, down = {}, {}, {}, {}, {}
+local monitors, configs, workspace_rules = {}, {}, {}
+local active_monitor -- what hl.get_active_monitor returns
 
 -- What the config dispatches, as { what, where }.
 local dispatched = {}
@@ -68,6 +72,10 @@ hl = setmetatable({
         window = with_rest({ move = function(opts) return { "move", opts.workspace } end }),
     }),
     dispatch = function(d) table.insert(dispatched, d) end,
+    monitor = function(rule) table.insert(monitors, rule) return anything end,
+    config = function(values) table.insert(configs, values) return anything end,
+    workspace_rule = function(rule) table.insert(workspace_rules, rule) return anything end,
+    get_active_monitor = function() return active_monitor end,
     get_active_window = function() return { stable_id = 1 } end,
     get_active_special_workspace = function() return shown_special end,
 }, { __index = function() return anything end })
@@ -89,6 +97,55 @@ end
 
 require("hyprland.init")
 local hotkeys = require("hyprland.config.hotkeys")
+local displays = require("hyprland.data.displays")
+local host = require("hyprland.data.host")
+local saver = os.getenv("POWER_MODE") == "power-saver"
+
+-- Monitors and Battery Saver ------------------------------------------
+
+local function monitor_rule(output)
+    for _, rule in ipairs(monitors) do
+        if rule.output == output then return rule end
+    end
+end
+local function animations_off()
+    for _, values in ipairs(configs) do
+        if values.animations and values.animations.enabled == false then return true end
+    end
+    return false
+end
+
+check("a catch-all rule places any other monitor", monitor_rule("") ~= nil)
+for _, monitor in ipairs(displays.monitors) do
+    local rule = monitor_rule(monitor.output)
+    local want = (saver and host.laptop and monitor.power_saver_mode) or monitor.mode
+    check("monitor " .. monitor.name .. " runs at " .. want,
+          rule and rule.mode == want and rule.scale == monitor.scale and rule.position == monitor.position,
+          rule and rule.mode)
+end
+if saver and host.laptop then
+    check("Battery Saver turns animations off", animations_off())
+else
+    check("animations stay on " .. (saver and "where Battery Saver doesn't apply" or "outside Battery Saver"),
+          not animations_off())
+end
+
+local pinned = 0
+for _, group in ipairs(displays.groups) do
+    if group.monitor then pinned = pinned + #group.workspaces end
+end
+check("only workspaces of groups with a monitor get a rule", #workspace_rules == pinned,
+      #workspace_rules .. " rules for " .. pinned .. " workspaces")
+
+if saver then
+    -- Battery Saver doesn't touch binds, so stop here
+    if failures > 0 then
+        print(failures .. " check(s) failed")
+        os.exit(1)
+    end
+    print("all checks passed")
+    os.exit(0)
+end
 
 -- Binds ----------------------------------------------------------------
 
@@ -141,11 +198,22 @@ check("adding Ctrl narrows the list to binds that build on Super + Ctrl",
       ctrl:match("^Super %+ Ctrl\n") and not ctrl:find("Focus window")
       and has_line(ctrl, "H J K L  →  Resize window (narrower/taller/shorter/wider)"), ctrl)
 
+local group_keys, group_names = {}, {}
+for key, group in ipairs(displays.groups) do
+    table.insert(group_keys, tostring(key))
+    table.insert(group_names, group.name)
+end
 local shift = hotkeys.hint_text({ super = true, shift = true })
 check("sending a window to another workspace group is on Super + Shift",
-      has_line(shift, "1 2 3  →  Send window to workspace group (center/left/right)")
+      has_line(shift, table.concat(group_keys, " ") .. "  →  Send window to workspace group ("
+               .. table.concat(group_names, "/") .. ")")
       and has_line(shift, "Tab  →  Next workspace to send to (Tab mode)")
       and not ctrl:find("Send window"), shift)
+
+check("laptop binds are " .. (host.laptop and "there" or "only on laptops"),
+      (seen["shift+super+B"] and seen["shift+super+F1"] and seen["shift+super+F2"]
+       and seen["super+Escape"] or false) == host.laptop)
+check("volume and brightness keys are bound", seen["+XF86AudioRaiseVolume"] and seen["+XF86MonBrightnessUp"])
 
 local none = hotkeys.hint_text({ super = true, ctrl = true, shift = true, alt = true })
 check("a set of modifiers with no binds says so", none == "No hotkeys build on Super + Ctrl + Shift + Alt", none)
@@ -276,6 +344,21 @@ check("and Super + Tab steps to the next while one is showing", last() == "toggl
 shown_special = { name = "special:floating-3" }
 tap("SUPER + Tab")
 check("wrapping round after the third", last() == "toggle floating-1", last())
+
+-- Tab mode goes through the group on the focused monitor, or the one
+-- holding the active workspace when groups follow focus
+shown_special = nil
+for _, group in ipairs(displays.groups) do
+    local output = group.monitor
+    active_monitor = {
+        name = output and not output:match("^desc:") and output or "eDP-1",
+        description = output and output:match("^desc:(.*)") or "Built-in display",
+        active_workspace = { id = group.workspaces[1] },
+    }
+    tap("SUPER + Tab")
+    check("Super + Tab in group " .. group.name .. " goes to its next workspace",
+          last() == "focus " .. tostring(group.workspaces[2]), last())
+end
 
 if failures > 0 then
     print(failures .. " check(s) failed")

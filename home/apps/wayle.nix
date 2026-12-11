@@ -17,6 +17,14 @@ let
       primary = palette.accent;
     };
 
+  # Laptops also get battery (its menu switches power profiles), brightness,
+  # network, bluetooth and the idle inhibitor
+  left = [ "dashboard" "hyprland-workspaces" ];
+  right =
+    lib.optionals osConfig.systemProfile.isLaptop
+      [ "idle-inhibit" "network" "bluetooth" "brightness" "battery" ]
+    ++ [ "volume" "systray" "notifications" ];
+
   # Settings declared here that Wayle's settings panel or CLI can override
   # in runtime.toml. Wayle can't reset a whole table, so each color is
   # listed.
@@ -27,6 +35,17 @@ let
   ] ++ map (role: "styling.palette.${role}") (lib.attrNames waylePalette);
 in
 {
+  imports = [
+    {
+      options.wayle.notchedOutput = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "eDP-1";
+        description = "Connector of a display with a camera notch in the bar's row. Its bar leaves the center empty.";
+      };
+    }
+  ];
+
   # Wayle gives runtime settings priority over the Home Manager config, so a
   # config change clears the overrides of what's declared here. A theme
   # picked in Wayle's settings lasts until then; `wayle config reset` with
@@ -84,14 +103,20 @@ in
 
       bar = {
         background-opacity = 0;
-        layout = [
-          {
-            monitor = "*";
-            left = [ "dashboard" "hyprland-workspaces" ];
-            center = [ "media" ];
-            right = [ "volume" "systray" "notifications" ];
+        # Wayle uses the layout for a monitor's connector if there is one, else "*"
+        layout =
+          lib.optional (config.wayle.notchedOutput != null) {
+            monitor = config.wayle.notchedOutput;
+            inherit left right;
+            center = [ ];
           }
-        ];
+          ++ [
+            {
+              monitor = "*";
+              inherit left right;
+              center = [ "media" ];
+            }
+          ];
       };
 
       modules.hyprland-workspaces.app-icons-show = true;

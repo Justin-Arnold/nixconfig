@@ -8,6 +8,12 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = map (group: {
+      assertion = group.display == null
+        || lib.any (d: d.name == group.display) config.systemProfile.displays;
+      message = "systemProfile.workspaceGroups: ${group.name} is on display ${group.display}, which systemProfile.displays doesn't list.";
+    }) config.systemProfile.workspaceGroups;
+
     programs.hyprland = {
       enable = true;
       withUWSM = true;

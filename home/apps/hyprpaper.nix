@@ -1,13 +1,10 @@
-{ lib, pkgs, ... }:
+{ lib, osConfig, pkgs, ... }:
 
 let
-  # The monitors, by description, as Hyprland's config names them
-  # (home/dotfiles/hyprland/data/displays.lua).
-  displays = {
-    left = "desc:LG Electronics LG SDQHD 301NTTQ2C937";
-    center = "desc:LG Electronics LG ULTRAWIDE 404NTAB6S472";
-    right = "desc:LG Electronics LG SDQHD 303NTSUCB374";
-  };
+  # Monitors that get a wallpaper, and which cut
+  displays = lib.listToAttrs (map
+    (d: lib.nameValuePair d.output d.wallpaper)
+    (lib.filter (d: d.wallpaper != null) osConfig.systemProfile.displays));
 
   # Gneiss wallpapers, each drawn at every monitor's native size: 3440x1440
   # in the center, 2560x2880 on either side. The first is the default, and
@@ -23,8 +20,8 @@ let
   # Sets one design on each monitor through hyprpaper's IPC. A monitor that
   # isn't connected is skipped.
   setDesign = design: lib.concatStringsSep "\n" (lib.mapAttrsToList
-    (display: desc:
-      "hyprctl hyprpaper wallpaper ${lib.escapeShellArg "${desc},${(images design).${display}}"} >/dev/null || true")
+    (output: cut:
+      "hyprctl hyprpaper wallpaper ${lib.escapeShellArg "${output},${(images design).${cut}}"} >/dev/null || true")
     displays);
 
   # gneiss-wallpaper [next | restore | <design>]. It remembers the design it
@@ -89,9 +86,9 @@ in {
     enable = true;
     settings.wallpaper =
       lib.mapAttrsToList
-        (display: desc: {
-          monitor = desc;
-          path = "${(images default).${display}}";
+        (output: cut: {
+          monitor = output;
+          path = "${(images default).${cut}}";
         })
         displays
       # Any other monitor gets the default's center image.

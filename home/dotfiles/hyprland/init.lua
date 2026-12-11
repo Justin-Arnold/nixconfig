@@ -13,6 +13,7 @@ require("hyprland.config.animation")
 require("hyprland.config.autostart")
 require("hyprland.config.decoration")
 require("hyprland.config.input")
+require("hyprland.config.laptop")
 require("hyprland.config.layout")
 require("hyprland.config.media")
 require("hyprland.config.monitors")
@@ -20,6 +21,9 @@ require("hyprland.config.soundboard")
 require("hyprland.config.utilities")
 require("hyprland.config.windows")
 require("hyprland.config.workspace")
+
+-- Last, so Battery Saver wins over animation and decoration
+require("hyprland.config.power").apply()
 
 hl.config({
     general = {

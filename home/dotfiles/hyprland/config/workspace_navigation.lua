@@ -2,11 +2,8 @@ local displays = require("hyprland.data.displays")
 local keybindings = require("hyprland.data.keybindings")
 local hy3 = assert(hl.plugin.hy3, "hy3 plugin is not loaded")
 
-local groups = {
-    { name = "center", monitor = displays.center.desc, workspaces = { 1, 2, 3 } },
-    { name = "left", monitor = displays.left.desc, workspaces = { 4, 5, 6 } },
-    { name = "right", monitor = displays.right.desc, workspaces = { 7, 8, 9 } },
-}
+-- One group per key. monitor is nil when the group follows focus
+local groups = displays.groups
 
 -- Three special workspaces on one key, picked the same way: tap the key
 -- once, twice or three times, then let go of Super. Picking the one that is
@@ -85,6 +82,24 @@ local function shown_floating()
     end
 end
 
+-- The group Tab mode uses on a monitor
+local function group_on(monitor, active)
+    for _, group in ipairs(groups) do
+        if group.monitor == "desc:" .. monitor.description or group.monitor == monitor.name then
+            return group
+        end
+    end
+    for _, group in ipairs(groups) do
+        if not group.monitor then
+            for _, workspace in ipairs(group.workspaces) do
+                if active and active.id == workspace then
+                    return group
+                end
+            end
+        end
+    end
+end
+
 hl.bind(main_mod .. " + Tab", function()
     if not tap_mode then
         local slot = shown_floating()
@@ -94,15 +109,14 @@ hl.bind(main_mod .. " + Tab", function()
 
         local monitor = hl.get_active_monitor()
         local active = monitor and monitor.active_workspace
-        for _, group in ipairs(groups) do
-            if monitor and group.monitor == "desc:" .. monitor.description then
-                for slot, workspace in ipairs(group.workspaces) do
-                    if active and active.id == workspace then
-                        return focus(group, group.workspaces[slot % #group.workspaces + 1])
-                    end
+        local group = monitor and group_on(monitor, active)
+        if group then
+            for slot, workspace in ipairs(group.workspaces) do
+                if active and active.id == workspace then
+                    return focus(group, group.workspaces[slot % #group.workspaces + 1])
                 end
-                return focus(group, group.workspaces[1])
             end
+            return focus(group, group.workspaces[1])
         end
     end
     return { pass_event = true }
