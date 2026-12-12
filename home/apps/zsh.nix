@@ -30,4 +30,8 @@
       theme = "robbyrussell";
     };
   };
+
+  # nix develop and nix-shell open bash, so I lose my prompt. This makes them
+  # open zsh instead.
+  programs.nix-your-shell.enable = true;
 }
