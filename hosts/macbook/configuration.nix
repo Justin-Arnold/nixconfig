@@ -45,6 +45,12 @@ in
   # Ctrl in the corner like a normal keyboard. Cmd is already Super.
   boot.kernelParams = [ "hid_apple.swap_fn_leftctrl=1" ];
 
+  ############################################################
+  ## Apps
+  ############################################################
+  # My file manager. Its flake builds for arm too.
+  modules.apps.phyle.enable = true;
+
   ##############################################################
   ## Home Manager Configuration
   ##############################################################
