@@ -58,6 +58,12 @@ in
     systemd.services = lib.listToAttrs (map (name: lib.nameValuePair "agent-costs-${name}" {
       description = "Report ${name}'s Claude and Jev spend to Paperclip";
       after = [ "podman-paperclip.service" ];
+      # A run waits for Hermes' state.db after a switch by itself. For other
+      # short failures, try again a little later, three times at most. A
+      # nudge that comes during the cooldown takes the retry's place without
+      # running, though, so the next run or the timer's sweep catches up.
+      startLimitIntervalSec = 300;
+      startLimitBurst = 3;
       environment = {
         AGENT = name;
         HERMES_HOME = "/var/lib/hermes-${name}/.hermes";
@@ -68,6 +74,8 @@ in
       };
       serviceConfig = {
         Type = "oneshot";
+        Restart = "on-failure";
+        RestartSec = "30s";
         ExecStart = "${lib.getExe pkgs.python3} -I ${./agent-costs/agent-costs.py}";
         TimeoutStartSec = "3min";
         User = "hermes-${name}";

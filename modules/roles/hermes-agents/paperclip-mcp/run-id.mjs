@@ -12,6 +12,9 @@
 // in progress, when it has exactly one. With none or several it goes out
 // without, and Paperclip refuses it as it always did. The agent's key can
 // list its own runs anyway, so this finds nothing the agent couldn't.
+//
+// An agent whose server starts with PAPERCLIP_API_READ_ONLY=1 gets the raw
+// API tool, paperclipApiRequest, for GET alone. Its other tools don't change.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -66,9 +69,27 @@ const runIdShape = {
     ),
 };
 
+const readOnlyApi = process.env.PAPERCLIP_API_READ_ONLY === "1";
+
+// The raw API tool, cut down to reads: the schema offers only GET, and a call
+// that gets past it anyway is refused before it's sent.
+function readOnly(tool) {
+  return {
+    ...tool,
+    description: `${tool.description}. Read-only here: GET alone`,
+    shape: { ...tool.schema.shape, method: z.literal("GET") },
+    execute: (input) => {
+      if (input.method !== "GET") throw new Error("paperclipApiRequest is read-only for this agent: GET alone");
+      return tool.execute(input);
+    },
+  };
+}
+
 const server = new McpServer({ name: "paperclip", version: "0.1.0" });
-for (const tool of tools) {
-  server.tool(tool.name, tool.description, { ...tool.schema.shape, ...runIdShape }, ({ paperclipRunId, ...input }) =>
+for (const upstream of tools) {
+  const tool = readOnlyApi && upstream.name === "paperclipApiRequest" ? readOnly(upstream) : upstream;
+  const shape = tool.shape ?? tool.schema.shape;
+  server.tool(tool.name, tool.description, { ...shape, ...runIdShape }, ({ paperclipRunId, ...input }) =>
     call.run({ runId: paperclipRunId }, () => tool.execute(input)),
   );
 }

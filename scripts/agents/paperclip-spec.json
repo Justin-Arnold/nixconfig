@@ -262,6 +262,26 @@
       "canCreateAgents": false
     },
     {
+      "name": "Assistant",
+      "role": "general",
+      "title": "Briefs Justin each morning",
+      "reportsTo": "Coordinator",
+      "adapterType": "hermes_gateway",
+      "adapterConfig": {
+        "apiBaseUrl": "http://127.0.0.1:8651",
+        "sessionKeyStrategy": "issue",
+        "timeoutSec": 900
+      },
+      "apiKeySecret": "assistant-api-key",
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1,
+        "maxDailyRuns": 12
+      },
+      "canCreateAgents": false
+    },
+    {
       "name": "Concierge",
       "role": "general",
       "reportsTo": "Coordinator",
@@ -582,6 +602,40 @@
           "label": "daily",
           "kind": "schedule",
           "cronExpression": "45 7 * * *",
+          "timezone": "America/New_York"
+        }
+      ]
+    },
+    {
+      "title": "Week ahead",
+      "assignee": "Assistant",
+      "descriptionFile": "routines/week-ahead.md",
+      "priority": "medium",
+      "concurrencyPolicy": "always_enqueue",
+      "catchUpPolicy": "skip_missed",
+      "variables": [],
+      "triggers": [
+        {
+          "label": "sundays",
+          "kind": "schedule",
+          "cronExpression": "0 9 * * 0",
+          "timezone": "America/New_York"
+        }
+      ]
+    },
+    {
+      "title": "Daily brief",
+      "assignee": "Assistant",
+      "descriptionFile": "routines/daily-brief.md",
+      "priority": "medium",
+      "concurrencyPolicy": "always_enqueue",
+      "catchUpPolicy": "skip_missed",
+      "variables": [],
+      "triggers": [
+        {
+          "label": "monday to saturday",
+          "kind": "schedule",
+          "cronExpression": "30 7 * * 1-6",
           "timezone": "America/New_York"
         }
       ]

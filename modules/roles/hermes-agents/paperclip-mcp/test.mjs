@@ -34,14 +34,19 @@ const fake = createServer((req, res) => {
 });
 await new Promise((resolve) => fake.listen(0, "127.0.0.1", resolve));
 
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [script],
-  env: { PATH: process.env.PATH ?? "", PAPERCLIP_API_URL: `http://127.0.0.1:${fake.address().port}`, PAPERCLIP_API_KEY: KEY },
-  stderr: "pipe",
-});
-const mcp = new Client({ name: "test", version: "0" });
-await mcp.connect(transport);
+async function connect(extraEnv = {}) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [script],
+    env: { PATH: process.env.PATH ?? "", PAPERCLIP_API_URL: `http://127.0.0.1:${fake.address().port}`, PAPERCLIP_API_KEY: KEY,
+           ...extraEnv },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "test", version: "0" });
+  await client.connect(transport);
+  return client;
+}
+let mcp = await connect();
 
 let failures = 0;
 function check(what, ok) {
@@ -89,6 +94,22 @@ r = await run("paperclipUpdateIssue", { issueId: "i1", status: "done" });
 check("with none in progress it goes out without, as before", patches(r)[0]?.runId === null && r.refused);
 
 check("the key never reaches a result", ![r.text].some((t) => t.includes(KEY)));
+
+state.runs = [{ id: LIVE, status: "running" }];
+r = await run("paperclipApiRequest", { method: "PATCH", path: "/issues/i1", jsonBody: "{\"status\":\"done\"}" });
+check("the raw API sends any method by default", patches(r).length === 1 && !r.refused);
+
+await mcp.close();
+mcp = await connect({ PAPERCLIP_API_READ_ONLY: "1" });
+const raw = (await mcp.listTools()).tools.find((t) => t.name === "paperclipApiRequest");
+check("read-only, the raw API offers GET alone", JSON.stringify(raw?.inputSchema?.properties?.method).includes('"GET"')
+      && !JSON.stringify(raw?.inputSchema?.properties?.method).includes("PATCH"));
+r = await run("paperclipApiRequest", { method: "GET", path: "/issues/i1" });
+check("  ...and a GET goes through", r.seen.length === 1 && r.seen[0].method === "GET" && r.text.includes("in_progress"));
+r = await run("paperclipApiRequest", { method: "PATCH", path: "/issues/i1", jsonBody: "{\"status\":\"done\"}" });
+check("  ...but a change is refused, and nothing is sent", r.seen.length === 0 && r.refused);
+r = await run("paperclipUpdateIssue", { issueId: "i1", status: "done", paperclipRunId: PASSED });
+check("  ...while the other tools still change things", patches(r)[0]?.runId === PASSED && !r.refused);
 
 await mcp.close();
 fake.close();

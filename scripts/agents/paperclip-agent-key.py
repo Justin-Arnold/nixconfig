@@ -50,6 +50,7 @@ SERVICES = {
     # withPaperclipKey).
     "evaluator": ("Evaluator", "secrets/hosts/agents.yaml", '["hermes"]["evaluator"]["paperclip-key"]'),
     "scout": ("Scout", "secrets/hosts/agents.yaml", '["hermes"]["scout"]["paperclip-key"]'),
+    "assistant": ("Assistant", "secrets/hosts/agents.yaml", '["hermes"]["assistant"]["paperclip-key"]'),
 }
 
 

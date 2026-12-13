@@ -14,7 +14,7 @@
 # to withPaperclipKey. Until then the agent runs without Paperclip tools.
 { config, lib, pkgs, ... }:
 let
-  withPaperclipKey = [ "coordinator" "engineer" "researcher" "reviewer" "infra" "monitor" "evaluator" "scout" ];
+  withPaperclipKey = [ "coordinator" "engineer" "researcher" "reviewer" "infra" "monitor" "evaluator" "scout" "assistant" ];
 
   paperclipKey = name:
     lib.optionalAttrs (lib.elem name withPaperclipKey) { PAPERCLIP_AGENT_KEY = "hermes/${name}/paperclip-key"; };
@@ -326,6 +326,24 @@ in
         github.enable = withGithubToken;
         web.enable = config.agents.searxng.enable;
       };
+
+      # Justin's assistant: a brief each morning, the week's plan on Sundays,
+      # and the reminders the Concierge files for it, to Telegram through
+      # board-bridge's cards and to a note in the vault. It reads the vault,
+      # Paperclip and GitHub; it has no web search, since it reads his
+      # private notes and has no need to look anything up. Paperclip's raw
+      # API is only to read: no other tool lists the cards waiting on him.
+      assistant = {
+        uid = 3209;
+        port = 8651;
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok ];
+        settings.agent.reasoning_effort = "medium";
+        soul = soulOf "assistant";
+        secrets = paperclipKey "assistant";
+        github.enable = withGithubToken;
+        paperclipApi = { enable = true; readOnly = true; };
+      };
     };
   };
 
@@ -384,8 +402,8 @@ in
   } {
     # Their routines start on their own, so they may only read.
     assertion = lib.all (a: a.terminal.ssh == null && !(lib.elem "terminal" a.toolsets) && !(lib.elem "file" a.toolsets))
-      [ agents.monitor agents.scout ];
-    message = "agents: the monitor and the scout must have no terminal or file tools.";
+      [ agents.monitor agents.scout agents.assistant ];
+    message = "agents: the monitor, the scout and the assistant must have no terminal or file tools.";
   } {
     # The evaluator's routines start on their own too. Its terminal is on
     # workbench, to run the lanes' pull requests, and it scores them, so it
@@ -394,8 +412,10 @@ in
       [ "git push*" "gh pr create*" "gh pr edit*" "gh pr merge*" ];
     message = "agents: the evaluator must not be able to push, open, change or merge pull requests (its extraDenyCommands).";
   } {
-    assertion = lib.attrNames (lib.filterAttrs (_: a: a.paperclipApi.enable) agents) == [ "evaluator" ];
-    message = "agents: only the evaluator gets Paperclip's raw API (paperclipApi.enable).";
+    # Others may read through it (paperclipApi.readOnly), not change things.
+    assertion = lib.attrNames (lib.filterAttrs (_: a: a.paperclipApi.enable && !a.paperclipApi.readOnly) agents)
+      == [ "evaluator" ];
+    message = "agents: only the evaluator may change things through Paperclip's raw API; others get it read-only.";
   } {
     # The vault is everyone's or no one's; its socket isn't IP, so egress
     # needs nothing for it.

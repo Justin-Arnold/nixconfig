@@ -217,6 +217,31 @@ check("the next pass posts the rest without counting anything twice",
       run() == 0 and total("claude-opus-5-5") == Decimal("185") and total("claude-sonnet-5-5") == Decimal("20"))
 check("month.json agrees with Paperclip", Decimal(month()["claude"]["cents"]) == total(provider="anthropic"))
 
+# A switch: Hermes stops and closes state.db, which takes its -wal and -shm
+# files with it, and the pass can't make them again, since it can't write
+# Hermes' folder. It waits until Hermes, started again, opens the database.
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("UPDATE session_model_usage SET api_call_count = 6, input_tokens = 400000 WHERE model = 'claude-opus-5-5'")
+db.commit()
+db.close()
+os.chmod(HOME, 0o555)
+
+
+def hermes_starts():
+    time.sleep(1)
+    os.chmod(HOME, 0o755)
+    hermes_starts.db = sqlite3.connect(HOME / "state.db")
+    hermes_starts.db.execute("SELECT 1 FROM session_model_usage").fetchone()
+
+
+hermes = threading.Thread(target=hermes_starts)
+hermes.start()
+started = time.monotonic()
+check("right after Hermes restarts, a pass waits for state.db and then posts what's new",
+      run() == 0 and time.monotonic() - started >= 1 and total("claude-opus-5-5") == Decimal("225"))
+hermes.join()
+db = hermes_starts.db
+
 fake.reject_key = True
 (HOME / "logs" / "jev.log").write_text((HOME / "logs" / "jev.log").read_text()
                                        + f"{ok_at} call=eeeeeeeeeeee questions=1 status=ok input_tokens=10\n")

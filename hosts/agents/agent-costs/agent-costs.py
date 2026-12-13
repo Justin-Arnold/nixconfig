@@ -33,6 +33,7 @@ import pathlib
 import re
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.request
 from decimal import Decimal
@@ -82,11 +83,29 @@ def request(method, url, key, body=None):
         raise SystemExit(f"cannot reach {url.split('?')[0]}: {err.reason}") from None
 
 
+# Reading state.db takes its -shm file, which this pass can't make: it may
+# write only OUT_DIR. Hermes removes the file when it closes the database as
+# it stops, and makes it again when it next opens it, so a pass right after a
+# switch restarts Hermes waits for that, up to a minute.
+STATE_DB_TRIES = 20
+STATE_DB_PAUSE = 3
+
+
 def claude_rows(home):
     """Hermes' Anthropic usage rows, one per session, model, endpoint and task."""
     db = pathlib.Path(home) / "state.db"
     if not db.exists():
         return []
+    for attempt in range(STATE_DB_TRIES):
+        try:
+            return read_claude_rows(db)
+        except sqlite3.OperationalError:
+            if attempt == STATE_DB_TRIES - 1 or db.with_name(db.name + "-shm").exists():
+                raise
+            time.sleep(STATE_DB_PAUSE)
+
+
+def read_claude_rows(db):
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         con.row_factory = sqlite3.Row

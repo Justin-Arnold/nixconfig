@@ -333,6 +333,15 @@ let
         '';
       };
 
+      paperclipApi.readOnly = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether paperclipApiRequest takes GET alone, for an agent that only
+          needs to read what the other tools can't reach.
+        '';
+      };
+
       secrets = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         default = { };
@@ -385,6 +394,8 @@ let
               PAPERCLIP_API_URL = "http://127.0.0.1:${toString cfg.paperclipPort}";
               # Hermes fills this from .env when it starts the server.
               PAPERCLIP_API_KEY = "\${PAPERCLIP_AGENT_KEY}";
+            } // lib.optionalAttrs (config.paperclipApi.enable && config.paperclipApi.readOnly) {
+              PAPERCLIP_API_READ_ONLY = "1";
             };
             tools.include = paperclipTools ++ lib.optional config.paperclipApi.enable "paperclipApiRequest";
             sampling.enabled = false;
