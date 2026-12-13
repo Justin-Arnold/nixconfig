@@ -16,5 +16,7 @@ in {
     environment.systemPackages = [
       inputs.phyle.packages.${pkgs.stdenv.hostPlatform.system}.default
     ];
+    # Phyle's Network section finds servers by mDNS, and the firewall drops the replies without this
+    networking.firewall.allowedUDPPorts = [ 5353 ];
   };
 }
