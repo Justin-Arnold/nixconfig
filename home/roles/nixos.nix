@@ -36,7 +36,6 @@ let
   repackAnchor = ''for f in "''${patched[@]}"; do'';
 in {
   imports = [
-    ../apps/krusader.nix
     ../apps/hyprshell.nix
     ../apps/aichat.nix
     ../apps/codex.nix

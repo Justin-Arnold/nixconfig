@@ -74,8 +74,8 @@
     })
   ];
   home-manager.users.${config.systemProfile.username} = { ... }: {
-    # home/roles/nixos.nix is the desktop role (Codex desktop, krusader,
-    # Alacritty popups, hyprshell, GTK/Qt theming, 1Password SSH agent), so
+    # home/roles/nixos.nix is the desktop role (Codex desktop, Alacritty
+    # popups, hyprshell, GTK/Qt theming, 1Password SSH agent), so
     # only GUI hosts get it. Servers keep the terminal environment in base.nix.
     imports = [ ../../../home/roles/base.nix ]
       ++ lib.optional config.systemProfile.hasGui ../../../home/roles/nixos.nix;
