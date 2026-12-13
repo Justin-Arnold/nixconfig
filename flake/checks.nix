@@ -67,6 +67,7 @@ lib.genAttrs systems (system:
     paperclip-spec = import ../hosts/agents/paperclip-spec-check.nix {
       inherit pkgs lib;
       agents = self.nixosConfigurations.agents.config;
+      workbench = self.nixosConfigurations.workbench.config;
     };
     inference-eval = import ../hosts/inference/models-check.nix {
       inherit pkgs lib;

@@ -7,13 +7,22 @@
 # egress filter as on agents (the Internet, nothing in the LAN). Nix's build
 # users are filtered too, since they fetch sources for the agents' builds.
 #
+# The harness agents are agent-claude, agent-codex and agent-grok: Paperclip
+# itself logs in from its container on the agents VM, one SSH environment
+# each, ships the issue's worktree to ~/paperclip and runs the vendor's CLI
+# there. Each of these users holds its own vendor's login in its home
+# (~/.claude, ~/.codex, ~/.grok), on Justin's plan, and nothing else's, so a
+# run can't read another vendor's login. It can read its own: that's the
+# price of running the plan's CLI here. Paperclip relays the run's API calls
+# back over the same SSH connection, so the egress filter stays as it is.
+#
 # On GitHub the agents push as one machine account with a classic token,
 # repo scope only. Fine-grained tokens can't act on repos where the account
 # is only a collaborator, and without the workflow scope GitHub refuses any
 # push that touches .github/workflows. Rulesets on the repos keep every
 # branch except agent/** out of its reach. The token is readable by the
 # agents group, through git's credential helper and the gh wrapper.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 let
   cfg = config.workbench;
   agentsVm = "10.0.0.152";
@@ -52,10 +61,25 @@ in
             type = lib.types.nullOr lib.types.str;
             default = null;
             description = ''
-              The public half of hermes/<name>/ssh-key in
-              secrets/hosts/agents.yaml. Until it's set the user exists but
-              can't log in.
+              The public half of the key it logs in with, in
+              secrets/hosts/agents.yaml: hermes/<name>/ssh-key for a Hermes
+              agent, paperclip/environments/<name>/ssh-key for one Paperclip
+              runs. Until it's set the user exists but can't log in.
             '';
+          };
+          paperclip = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Paperclip runs this agent's CLI here over SSH, in ~/paperclip
+              (the environment's remoteWorkspacePath in
+              scripts/agents/paperclip-spec.json).
+            '';
+          };
+          packages = lib.mkOption {
+            type = lib.types.listOf lib.types.package;
+            default = [ ];
+            description = "What only this user gets on its PATH, like its vendor's CLI.";
           };
         };
       });
@@ -88,6 +112,30 @@ in
       engineer = { uid = 3302; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOc8FUXO9eZx+gHjhspUd9TkuQjY6EmV6hQO8PtdszlQ hermes-engineer@agents"; };
       reviewer = { uid = 3304; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIsKmq7E0NybXkmvaJitV2vUqY+aySmkVnYd1tL3+QJS hermes-reviewer@agents"; };
       infra = { uid = 3305; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII6+doCJGGnlBkECECWRuJ5o0WDMM2cPbN9Dp7BGfvF8 hermes-infra@agents"; };
+
+      # Paperclip's harness agents. Paperclip's bridge for the run's API
+      # calls needs node, and its workspace transfers need git and tar, which
+      # every user has.
+      claude = {
+        uid = 3311;
+        paperclip = true;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBVjskQXbXJKfQmngMV5VeXS54ounZqaWIn5OdDHN5ZQ paperclip-claude@agents";
+        packages = [ pkgs.claude-code pkgs.nodejs ];
+      };
+      codex = {
+        uid = 3312;
+        paperclip = true;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHqYyG60g/mzP4GN4x8+FKaC2OQWNSvkUG/C+bTPVo7r paperclip-codex@agents";
+        # Not nixpkgs' codex: OpenAI only offers GPT-6.3 Astra to 0.177.1 and
+        # newer.
+        packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ];
+      };
+      grok = {
+        uid = 3313;
+        paperclip = true;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICIPjOFQJ9LVrf22kNcBa23l/V8x0FhNPJ4cYqaD+Skf paperclip-grok@agents";
+        packages = [ pkgs.grok-build pkgs.nodejs ];
+      };
     };
     workbench.github = {
       login = "flickering-text-387";
@@ -110,10 +158,28 @@ in
       # For rootless Podman.
       autoSubUidGidRange = true;
       openssh.authorizedKeys.keys = lib.optional (a.publicKey != null) ''restrict,from="${agentsVm}" ${a.publicKey}'';
+      inherit (a) packages;
     }) cfg.agents;
 
     # Hermes' terminal starts in ~/work; agent-worktree puts worktrees there.
-    systemd.tmpfiles.rules = map (name: "d ${homeOf name}/work 0700 ${userOf name} ${userOf name} - -") names;
+    # Paperclip copies the worktree to ~/paperclip/.paperclip-runtime/runs/<run>
+    # for every run and leaves it there, so a week-old one goes.
+    systemd.tmpfiles.rules = map (name: "d ${homeOf name}/work 0700 ${userOf name} ${userOf name} - -") names
+      ++ lib.concatMap (name: [
+        "d ${homeOf name}/paperclip 0700 ${userOf name} ${userOf name} - -"
+        "e ${homeOf name}/paperclip/.paperclip-runtime/runs - - - 7d"
+      ]) (lib.filter (name: cfg.agents.${name}.paperclip) names)
+      # Paperclip 2026.1207 won't start a Codex run anywhere until it finds a
+      # Codex login on its own server, unless the agent names its own
+      # CODEX_HOME. Then it only makes that folder on the server, and uses the
+      # one here. /home isn't writable in its container and /paperclip is, so
+      # the Codex agent's CODEX_HOME is /paperclip/agent-codex/.codex, which
+      # here is a link to its login.
+      ++ lib.optionals (cfg.agents ? codex && cfg.agents.codex.paperclip) [
+        "d /paperclip 0755 root root - -"
+        "d /paperclip/agent-codex 0700 agent-codex agent-codex - -"
+        "L+ /paperclip/agent-codex/.codex - - - - ${homeOf "codex"}/.codex"
+      ];
 
     services.openssh.settings.AllowUsers = [ config.systemProfile.username ] ++ map userOf names;
     services.openssh.extraConfig = ''
@@ -131,6 +197,13 @@ in
       enable = true;
       users = map userOf names;
       groups = [ "nixbld" ];
+      # Paperclip passes Claude Code's and Codex's API calls back over their
+      # SSH session, but its Grok adapter (2026.1207) doesn't, so Grok Build
+      # calls Paperclip's API itself. Only the agents VM's web port, and only
+      # for that user.
+      allow = lib.optionalAttrs (cfg.agents ? grok && cfg.agents.grok.paperclip) {
+        paperclip = { address = agentsVm; tcpPorts = [ 443 ]; users = [ (userOf "grok") ]; };
+      };
     };
 
     # Rootless only: no Docker-compatible socket, nothing running as root.

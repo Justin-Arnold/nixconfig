@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Runs paperclip-apply.py against a fake Paperclip.
 
-The fake keeps the rules the script depends on in Paperclip 2026.1023.0:
+The fake keeps the rules the script depends on in Paperclip 2026.1207.0:
 board keys from the CLI sign-in, adapterConfig merged over what's stored with
 secrets redacted on the way out, runtimeConfig replaced whole, labels that
 can't be changed, hires that wait for approval when the company says so, and
 routines whose variables are rebuilt from the {{placeholders}} in their title
 and description, and webhook triggers whose secret shows only when it's made
-or rotated. A fake sops keeps SOPS values in a JSON file.
+or rotated. SSH environments take their private key only when they're made
+and keep it as a secret reference, and merge a config patch over what's
+stored; an agent's instructions file changes only from the revision it was
+read at. A fake sops keeps SOPS values in a JSON file.
 It checks a dry run changes nothing, --apply makes exactly the expected
 changes, and a second run finds nothing to do. For webhook triggers it checks
 the URL and secret land in SOPS and are never printed, a trigger SOPS lost
@@ -49,7 +52,22 @@ PATHS = {
     "/api/routines/{id}/triggers": ["post"],
     "/api/routine-triggers/{id}": ["patch", "delete"],
     "/api/routine-triggers/{id}/rotate-secret": ["post"],
+    "/api/instance/settings/experimental": ["get", "patch"],
+    "/api/companies/{companyId}/environments": ["get", "post"],
+    "/api/environments/{id}": ["get", "patch"],
+    "/api/companies/{companyId}/projects": ["get", "post"],
+    "/api/projects/{id}": ["get", "patch"],
+    "/api/projects/{id}/workspaces": ["get", "post"],
+    "/api/agents/{id}/instructions-bundle/file": ["get", "put"],
 }
+PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nfake-claude-key\n-----END OPENSSH PRIVATE KEY-----\n"
+HOST_KEY = "10.0.0.153 ssh-ed25519 AAAAhost"
+
+
+def ssh_config(user):
+    return {"host": "10.0.0.153", "port": 22, "username": user, "remoteWorkspacePath": "/home/agent-codex/paperclip"
+            if user != "agent-claude" else "/home/agent-claude/paperclip", "knownHosts": HOST_KEY,
+            "strictHostKeyChecking": True, "useHostAuth": True}
 TRIGGER_FIELDS = ("id", "kind", "label", "enabled", "cronExpression", "timezone")
 
 # Built into Paperclip's routine templates, so never variables.
@@ -131,6 +149,24 @@ def initial_state():
              "adapterType": "process", "adapterConfig": {}, "runtimeConfig": {}, "permissions": {}},
             {"id": "a6", "name": "Scratch", "role": "general", "reportsTo": None, "status": "idle",
              "adapterType": "process", "adapterConfig": {}, "runtimeConfig": {}, "permissions": {}},
+            # A harness agent on an old model, in no environment, with old instructions.
+            {"id": "a7", "name": "Codex", "role": "engineer", "reportsTo": "a1", "status": "idle",
+             "adapterType": "codex_local", "defaultEnvironmentId": None,
+             "adapterConfig": {"engine": "cli", "model": "gpt-6.1-sol", "modelReasoningEffort": "high", "command": "codex"},
+             "runtimeConfig": {"heartbeat": {"enabled": False, "wakeOnDemand": True, "maxConcurrentRuns": 1}},
+             "permissions": {"canCreateAgents": False}},
+        ],
+        "instructions": {"a7": {"content": "Old instructions.\n", "revision": "rv1"}},
+        "experimental": {"enableEnvironments": False, "enableIsolatedWorkspaces": True, "enableNativeRunner": True},
+        "environments": [
+            {"id": "e1", "name": "Local", "driver": "local", "description": None, "config": {}},
+            # Logs in as the wrong user.
+            {"id": "e2", "name": "workbench-codex", "driver": "ssh", "description": "Codex on workbench.",
+             "config": {**ssh_config("agent-old"), "privateKeySecretRef": {"type": "secret_ref", "secretId": "es2"}}},
+        ],
+        "projects": [
+            {"id": "p1", "name": "Lab cleanup", "description": None, "status": "planned",
+             "executionWorkspacePolicy": None, "workspaces": []},
         ],
         "routines": [
             {"id": "r1", "title": "Lab health review {{date}}", "description": "Old instructions.", "assigneeAgentId": "a1",
@@ -156,12 +192,35 @@ DESCRIPTIONS = {
     "routines/health.md": "Check the lab on {{date}}.\n",
     "routines/review.md": "Review pull request {{number}} in {{repo}}.\n",
     "routines/fix-ci.md": "Fix CI on {{repo}}#{{number}}.\n",
+    "harness/agent.md": "Work only on your issue.\n",
+    "writing.md": "Lead with the outcome.\n",
+    "agents.yaml": "",
 }
+AGENTS_MD = "Work only on your issue.\n\n## Writing\n\nLead with the outcome.\n"
+HARNESS = {"runner": "legacy", "reportsTo": "Coordinator", "role": "engineer",
+           "instructions": [{"file": "harness/agent.md"}, {"heading": "Writing", "file": "writing.md"}],
+           "heartbeat": {"enabled": False, "wakeOnDemand": True, "maxConcurrentRuns": 1}, "canCreateAgents": False}
 
 
 SPEC = {
     "company": {"issuePrefix": "LAB", "requireBoardApprovalForNewAgents": True},
+    "instance": {"experimental": {"enableEnvironments": True, "enableIsolatedWorkspaces": True}},
     "labels": [{"name": "change", "color": "#d97706"}, {"name": "sensitive", "color": "#dc2626"}],
+    "environments": [
+        {"name": "workbench-claude", "description": "Claude Code on workbench.", "config": ssh_config("agent-claude"),
+         "privateKey": {"sopsFile": "agents.yaml", "path": "paperclip/environments/claude/ssh-key"}},
+        # Its key isn't in SOPS, and doesn't need to be: it already exists.
+        {"name": "workbench-codex", "description": "Codex on workbench.", "config": ssh_config("agent-codex"),
+         "privateKey": {"sopsFile": "agents.yaml", "path": "paperclip/environments/codex/ssh-key"}},
+    ],
+    "projects": [
+        {"name": "nixconfig", "description": "The flake.", "status": "in_progress",
+         "workspace": {"name": "nixconfig", "sourceType": "git_repo", "repoUrl": "https://github.com/example/nixconfig",
+                       "defaultRef": "master"},
+         "executionWorkspacePolicy": {"enabled": True, "defaultMode": "isolated_workspace",
+                                      "workspaceStrategy": {"type": "git_worktree", "baseRef": "master",
+                                                            "branchTemplate": "agent/paperclip/{{issue.identifier}}-{{slug}}"}}},
+    ],
     "agents": [
         {"name": "Coordinator", "role": "ceo", "reportsTo": None, "adapterType": "hermes_gateway",
          "adapterConfig": {"apiBaseUrl": "http://127.0.0.1:8642", "sessionKeyStrategy": "issue"},
@@ -181,6 +240,11 @@ SPEC = {
          "heartbeat": {"enabled": False, "wakeOnDemand": True}, "canCreateAgents": False},
         {"name": "Watcher", "role": "general", "reportsTo": "Coordinator", "adapterType": "hermes_gateway",
          "apiKeySecret": "no-such-secret", "adapterConfig": {"apiBaseUrl": "http://127.0.0.1:8646"}},
+        {"name": "Claude Code", "adapterType": "claude_local", "environment": "workbench-claude", **HARNESS,
+         "adapterConfig": {"engine": "cli", "model": "claude-opus-5-5", "effort": "high", "dangerouslySkipPermissions": True}},
+        {"name": "Codex", "adapterType": "codex_local", "environment": "workbench-codex", **HARNESS,
+         "adapterConfig": {"engine": "cli", "model": "gpt-6.3-astra", "modelReasoningEffort": "high",
+                           "env": {"CODEX_HOME": "/paperclip/agent-codex/.codex"}}},
     ],
     "routines": [
         {"title": "Lab health review {{date}}", "assignee": "Researcher", "descriptionFile": "routines/health.md",
@@ -224,6 +288,9 @@ class Fake:
     def redact(self, agent):
         out = copy.deepcopy(agent)
         out["adapterConfig"] = redact(out["adapterConfig"])
+        if isinstance(out["adapterConfig"].get("env"), dict):
+            out["adapterConfig"]["env"] = {k: {"type": "plain", "value": "***REDACTED***"}
+                                           for k in out["adapterConfig"]["env"]}
         return out
 
     def agent(self, aid):
@@ -274,8 +341,70 @@ class Fake:
             return 200, [self.redact(a) for a in self.state["agents"]]
         if method == "POST" and path == f"/api/companies/{CID}/agent-hires":
             agent = {"id": f"a{len(self.state['agents']) + 1}", "status": "pending_approval" if company["requireBoardApprovalForNewAgents"] else "idle", **body}
+            bundle = agent.pop("instructionsBundle", None)
+            if agent["adapterType"].endswith("_local"):
+                assert agent.pop("runner") == "legacy", body
+                assert agent["defaultEnvironmentId"] in [e["id"] for e in self.state["environments"]], body
+                assert bundle["entryFile"] == "AGENTS.md" and set(bundle["files"]) == {"AGENTS.md"}, bundle
+                self.state["instructions"][agent["id"]] = {"content": bundle["files"]["AGENTS.md"], "revision": "rv-hire"}
             self.state["agents"].append(agent)
             return 201, {"agent": self.redact(agent), "approval": {"id": "ap1"}}
+        m = re.fullmatch(r"/api/agents/(\w+)/instructions-bundle/file", path)
+        if m:
+            current = self.state["instructions"].get(m[1])
+            if method == "GET":
+                assert query.get("path") == ["AGENTS.md"], query
+                if current is None:
+                    return 404, {"error": "Agent file not found"}
+                return 200, {"path": "AGENTS.md", "content": current["content"], "revision": {"id": current["revision"]}}
+            assert body["path"] == "AGENTS.md", body
+            assert body["baseRevisionId"] == (current or {}).get("revision"), "stale baseRevisionId"
+            self.made += 1
+            self.state["instructions"][m[1]] = {"content": body["content"], "revision": f"rv{self.made + 1}"}
+            return 200, {"path": "AGENTS.md", "content": body["content"]}
+
+        if path == "/api/instance/settings/experimental":
+            if method == "PATCH":
+                self.state["experimental"].update(body)
+            return 200, self.state["experimental"]
+        environments = self.state["environments"]
+        if path == f"/api/companies/{CID}/environments":
+            if method == "POST":
+                assert set(body) <= {"name", "description", "driver", "config"} and body["driver"] == "ssh", body
+                config = dict(body["config"])
+                assert config.pop("privateKey").strip() == PRIVATE_KEY.strip(), "not the key from SOPS"
+                env = {"id": f"e{len(environments) + 1}", **body,
+                       "config": {**config, "privateKeySecretRef": {"type": "secret_ref", "secretId": "es-new"}}}
+                environments.append(env)
+                return 201, env
+            return 200, environments
+        m = re.fullmatch(r"/api/environments/(\w+)", path)
+        if m and method == "PATCH":
+            env = next(e for e in environments if e["id"] == m[1])
+            assert "privateKey" not in body.get("config", {}) and set(body) <= {"config", "description"}, body
+            env["config"] = {**env["config"], **body.get("config", {})}
+            if "description" in body:
+                env["description"] = body["description"]
+            return 200, env
+        projects = self.state["projects"]
+        if path == f"/api/companies/{CID}/projects":
+            if method == "POST":
+                workspace = body.pop("workspace", None)
+                project = {"id": f"p{len(projects) + 1}", **body, "workspaces": []}
+                if project.get("executionWorkspacePolicy"):
+                    # Paperclip fills in what the policy leaves out.
+                    project["executionWorkspacePolicy"] = {"sharedWorkspaceConcurrency": "auto",
+                                                           **project["executionWorkspacePolicy"]}
+                if workspace:
+                    project["workspaces"].append({"id": "w1", "cwd": None, **workspace})
+                projects.append(project)
+                return 201, project
+            return 200, projects
+        m = re.fullmatch(r"/api/projects/(\w+)", path)
+        if m and method == "PATCH":
+            project = next(p for p in projects if p["id"] == m[1])
+            project.update(body)
+            return 200, project
         m = re.fullmatch(r"/api/agents/(\w+)(/permissions|/approve)?", path)
         if m:
             agent = self.agent(m[1])
@@ -368,7 +497,7 @@ def serve(fake):
             self.end_headers()
             self.wfile.write(data)
 
-        do_GET = do_POST = do_PATCH = respond
+        do_GET = do_POST = do_PATCH = do_PUT = respond
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -444,7 +573,9 @@ spec_path.write_text(json.dumps(SPEC))
 for name, text in DESCRIPTIONS.items():
     (spec_path.parent / name).parent.mkdir(exist_ok=True)
     (spec_path.parent / name).write_text(text)
-SOPS_VALUES.write_text(json.dumps({str(spec_path.parent / "automation.yaml"): {"n8n": {"api-key": "x"}}}))
+SEEDED = {str(spec_path.parent / "automation.yaml"): {"n8n": {"api-key": "x"}},
+          str(spec_path.parent / "agents.yaml"): {"paperclip": {"environments": {"claude": {"ssh-key": PRIVATE_KEY}}}}}
+SOPS_VALUES.write_text(json.dumps(SEEDED))
 
 out = run(url, str(spec_path))
 check("dry run writes nothing", fake.writes == [])
@@ -468,9 +599,21 @@ check("dry run reports a webhook trigger only in Paperclip",
       "? routine Lab health review {{date}}: webhook trigger old hook exists only in Paperclip (left alone)" in out)
 check("dry run reports routines only in Paperclip, but not archived ones",
       "? routine Scratch routine exists only in Paperclip" in out and "Gone" not in out)
-check("dry run counts its changes", "7 change(s) pending" in out)
-check("dry run writes nothing to SOPS",
-      sops_values() == {str(spec_path.parent / "automation.yaml"): {"n8n": {"api-key": "x"}}})
+check("dry run plans the instance setting", "~ instance settings: enableEnvironments false -> true" in out
+      and "enableIsolatedWorkspaces" not in out)
+check("dry run plans the new environment, naming where its key comes from",
+      "+ environment workbench-claude (ssh agent-claude@10.0.0.153, key from paperclip/environments/claude/ssh-key)" in out)
+check("dry run plans the environment's drift", "~ environment workbench-codex: username agent-old -> agent-codex" in out)
+check("dry run reports an environment only in Paperclip", "? environment Local exists only in Paperclip" in out)
+check("dry run plans the project", "+ project nixconfig on https://github.com/example/nixconfig" in out
+      and "? project Lab cleanup exists only in Paperclip" in out)
+check("dry run plans the harness hire",
+      "+ agent Claude Code (engineer, claude_local claude-opus-5-5, in environment workbench-claude, reports to Coordinator)" in out)
+check("dry run plans the harness agent's drift",
+      "~ agent Codex: environment -> workbench-codex, model gpt-6.1-sol -> gpt-6.3-astra" in out
+      and "~ agent Codex: instructions (AGENTS.md) differ from the spec's" in out)
+check("dry run counts its changes", "14 change(s) pending" in out)
+check("dry run writes nothing to SOPS", sops_values() == SEEDED)
 
 out = run(url, str(spec_path), "--apply")
 state = fake.state
@@ -504,6 +647,36 @@ check("apply creates the review routine for the reviewer it just hired",
       and review.get("concurrencyPolicy") == "always_enqueue"
       and [(v["name"], v["type"], v["options"]) for v in review.get("variables", [])]
       == [("repo", "select", ["nixconfig", "agent-scratch"]), ("number", "number", [])])
+claude_env = next((e for e in state["environments"] if e["name"] == "workbench-claude"), {})
+codex_env = next(e for e in state["environments"] if e["name"] == "workbench-codex")
+claude = next((a for a in state["agents"] if a["name"] == "Claude Code"), {})
+codex = next(a for a in state["agents"] if a["name"] == "Codex")
+nixconfig = next((p for p in state["projects"] if p["name"] == "nixconfig"), {})
+check("apply turns on only the setting that was off",
+      ("PATCH", "/api/instance/settings/experimental", {"enableEnvironments": True}) in fake.writes
+      and state["experimental"]["enableNativeRunner"] is True)
+check("apply makes the environment with the key from SOPS, kept as a secret",
+      claude_env.get("config", {}).get("privateKeySecretRef") is not None
+      and {k: claude_env["config"].get(k) for k in ssh_config("agent-claude")} == ssh_config("agent-claude"))
+check("apply fixes the other environment and keeps its key",
+      codex_env["config"]["username"] == "agent-codex" and codex_env["config"]["privateKeySecretRef"]["secretId"] == "es2")
+check("apply makes the project with its repo as the primary workspace",
+      nixconfig.get("status") == "in_progress" and nixconfig.get("executionWorkspacePolicy", {}).get("defaultMode")
+      == "isolated_workspace" and [(w["repoUrl"], w["isPrimary"]) for w in nixconfig.get("workspaces", [])]
+      == [("https://github.com/example/nixconfig", True)])
+check("apply hires the harness agent in its environment with its instructions",
+      claude.get("status") == "idle" and claude.get("adapterType") == "claude_local"
+      and claude.get("defaultEnvironmentId") == claude_env.get("id")
+      and claude.get("adapterConfig", {}).get("model") == "claude-opus-5-5"
+      and claude.get("runtimeConfig", {}).get("heartbeat", {}).get("maxConcurrentRuns") == 1
+      and state["instructions"].get(claude.get("id"), {}).get("content") == AGENTS_MD)
+check("apply moves the other one to its model and environment, keeping its command",
+      codex["adapterConfig"] == {"engine": "cli", "model": "gpt-6.3-astra", "modelReasoningEffort": "high", "command": "codex",
+                                 "env": {"CODEX_HOME": "/paperclip/agent-codex/.codex"}}
+      and codex["defaultEnvironmentId"] == "e2")
+check("  ...and writes its instructions from the revision it read",
+      state["instructions"]["a7"]["content"] == AGENTS_MD and state["instructions"]["a7"]["revision"] != "rv1")
+check("no private key is ever printed", not any("fake-claude-key" in text for text in OUTPUTS))
 check("apply leaves a paused routine paused and untouched",
       not any("/api/routines/r2" in path for _, path, _ in fake.writes)
       and next(r for r in state["routines"] if r["id"] == "r2")["status"] == "paused")
@@ -597,6 +770,16 @@ refused("watchOpen on a schedule trigger",
         lambda s: s["routines"][0]["triggers"][0].update(watchOpen=True), "watchOpen is true or false, on a webhook")
 refused("an unknown trigger kind",
         lambda s: s["routines"][0]["triggers"].append({"label": "hook", "kind": "email"}), "only api, schedule, webhook")
+refused("a harness agent on Paperclip's own runner", lambda s: s["agents"][-1].update(runner="paperclip"),
+        "needs runner legacy")
+refused("a harness agent in an environment the spec doesn't have",
+        lambda s: s["agents"][-1].update(environment="nowhere"), "isn't one in the spec")
+refused("Codex on its ACP engine", lambda s: s["agents"][-1]["adapterConfig"].pop("engine"), "needs engine cli")
+refused("max effort", lambda s: s["agents"][-2]["adapterConfig"].update(effort="max"), "xhigh is the most")
+refused("a key in an environment's config",
+        lambda s: s["environments"][0]["config"].update(privateKey="x"), "not in config")
+refused("an environment that copies logins in", lambda s: s["environments"][0]["config"].update(useHostAuth=False),
+        "useHostAuth has to be true")
 
 server.shutdown()
 if failures:

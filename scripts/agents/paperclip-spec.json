@@ -3,6 +3,12 @@
     "issuePrefix": "LAB",
     "requireBoardApprovalForNewAgents": true
   },
+  "instance": {
+    "experimental": {
+      "enableEnvironments": true,
+      "enableIsolatedWorkspaces": true
+    }
+  },
   "labels": [
     {
       "name": "change",
@@ -11,6 +17,82 @@
     {
       "name": "sensitive",
       "color": "#dc2626"
+    }
+  ],
+  "environments": [
+    {
+      "name": "workbench-claude",
+      "description": "Claude Code on workbench, as agent-claude with its own login there.",
+      "config": {
+        "host": "10.0.0.153",
+        "port": 22,
+        "username": "agent-claude",
+        "remoteWorkspacePath": "/home/agent-claude/paperclip",
+        "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
+        "strictHostKeyChecking": true,
+        "useHostAuth": true
+      },
+      "privateKey": {
+        "sopsFile": "../../secrets/hosts/agents.yaml",
+        "path": "paperclip/environments/claude/ssh-key"
+      }
+    },
+    {
+      "name": "workbench-codex",
+      "description": "Codex on workbench, as agent-codex with its own login there.",
+      "config": {
+        "host": "10.0.0.153",
+        "port": 22,
+        "username": "agent-codex",
+        "remoteWorkspacePath": "/home/agent-codex/paperclip",
+        "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
+        "strictHostKeyChecking": true,
+        "useHostAuth": true
+      },
+      "privateKey": {
+        "sopsFile": "../../secrets/hosts/agents.yaml",
+        "path": "paperclip/environments/codex/ssh-key"
+      }
+    },
+    {
+      "name": "workbench-grok",
+      "description": "Grok Build on workbench, as agent-grok with its own login there.",
+      "config": {
+        "host": "10.0.0.153",
+        "port": 22,
+        "username": "agent-grok",
+        "remoteWorkspacePath": "/home/agent-grok/paperclip",
+        "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
+        "strictHostKeyChecking": true,
+        "useHostAuth": true
+      },
+      "privateKey": {
+        "sopsFile": "../../secrets/hosts/agents.yaml",
+        "path": "paperclip/environments/grok/ssh-key"
+      }
+    }
+  ],
+  "projects": [
+    {
+      "name": "nixconfig",
+      "description": "Justin's NixOS flake. Each issue gets its own worktree on a branch agent/paperclip/<issue>-<slug>, which the agent pushes and opens a pull request from.",
+      "status": "in_progress",
+      "workspace": {
+        "name": "nixconfig",
+        "sourceType": "git_repo",
+        "repoUrl": "https://github.com/Justin-Arnold/nixconfig",
+        "defaultRef": "master"
+      },
+      "executionWorkspacePolicy": {
+        "enabled": true,
+        "defaultMode": "isolated_workspace",
+        "allowIssueOverride": false,
+        "workspaceStrategy": {
+          "type": "git_worktree",
+          "baseRef": "master",
+          "branchTemplate": "agent/paperclip/{{issue.identifier}}-{{slug}}"
+        }
+      }
     }
   ],
   "agents": [
@@ -135,6 +217,101 @@
       "heartbeat": {
         "enabled": false,
         "wakeOnDemand": true
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Claude Code",
+      "role": "engineer",
+      "reportsTo": "Coordinator",
+      "adapterType": "claude_local",
+      "runner": "legacy",
+      "environment": "workbench-claude",
+      "adapterConfig": {
+        "engine": "cli",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "command": "claude",
+        "dangerouslySkipPermissions": true,
+        "timeoutSec": 3600
+      },
+      "instructions": [
+        {
+          "file": "harness/agent.md"
+        },
+        {
+          "heading": "Writing for Paperclip",
+          "file": "../../hosts/agents/souls/paperclip-writing.md"
+        }
+      ],
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Codex",
+      "role": "engineer",
+      "reportsTo": "Coordinator",
+      "adapterType": "codex_local",
+      "runner": "legacy",
+      "environment": "workbench-codex",
+      "adapterConfig": {
+        "engine": "cli",
+        "model": "gpt-6.3-astra",
+        "modelReasoningEffort": "high",
+        "command": "codex",
+        "dangerouslyBypassApprovalsAndSandbox": true,
+        "timeoutSec": 3600,
+        "env": {
+          "CODEX_HOME": "/paperclip/agent-codex/.codex"
+        }
+      },
+      "instructions": [
+        {
+          "file": "harness/agent.md"
+        },
+        {
+          "heading": "Writing for Paperclip",
+          "file": "../../hosts/agents/souls/paperclip-writing.md"
+        }
+      ],
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Grok Build",
+      "role": "engineer",
+      "reportsTo": "Coordinator",
+      "adapterType": "grok_local",
+      "runner": "legacy",
+      "environment": "workbench-grok",
+      "adapterConfig": {
+        "model": "grok-build",
+        "reasoningEffort": "high",
+        "command": "grok",
+        "alwaysApprove": true,
+        "timeoutSec": 3600
+      },
+      "instructions": [
+        {
+          "file": "harness/agent.md"
+        },
+        {
+          "heading": "Writing for Paperclip",
+          "file": "../../hosts/agents/souls/paperclip-writing.md"
+        }
+      ],
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
       },
       "canCreateAgents": false
     }

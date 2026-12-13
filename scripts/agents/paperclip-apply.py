@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""Bring Paperclip's company, labels, agents and routines in line with paperclip-spec.json.
+"""Bring Paperclip's company, settings, agents and routines in line with paperclip-spec.json.
 
 Uses only Paperclip's documented REST API (/api/openapi.json), and only for
 what the spec names:
 
 - the company, found by its issue prefix: whether a new agent waits for the
   board's approval
+- the instance's experimental settings the spec names, like environments
+- SSH environments, matched by name: their settings, never their key. A
+  missing one is made with the private key read from the SOPS file and path
+  the spec names, which Paperclip keeps as a secret of its own; the key is
+  never printed, and an existing environment's key is left alone.
+- projects, matched by name: description, status and workspace policy. A
+  missing one is made with its repo workspace; a workspace that differs is
+  only reported.
 - labels: creates the missing ones. Paperclip can't change a label, so a
   colour that differs is only reported.
 - agents, matched by name: role, reporting line, the adapter settings the
   spec lists, timed heartbeats, and whether they may create agents. Keys the
   spec leaves out are left alone. A Hermes agent that's missing is hired with
   its API key taken from the company secret named in apiKeySecret, and
-  approved. Other agents, like the concierge, join through an invite, so
-  they're never created, and their adapter settings are only reported.
+  approved. A harness agent (Claude Code, Codex, Grok Build) is hired the
+  same way with the runner, SSH environment and instructions the spec
+  names, and those are kept in line too. Other agents, like the concierge,
+  join through an invite, so they're never created, and their adapter
+  settings are only reported.
 - routines, matched by title: description (from the markdown file the spec
   names), assignee, priority, concurrency and catch-up policies, declared
   variables, and triggers matched by label. A routine that's missing is
@@ -28,8 +39,8 @@ what the spec names:
   watchOpen also gets its routine's open-issues query written beside them,
   at <secretsTo>/open/url, for n8n to wait on before it fires again.
 - never deletes anything, and reads or writes no secret except a webhook
-  trigger's, as above. An agent's API key is only checked to come from a
-  company secret.
+  trigger's and a new environment's key, as above. An agent's API key is
+  only checked to come from a company secret.
 
 It's a dry run unless you pass --apply. It acts as the board. With
 PAPERCLIP_BOARD_KEY set it uses that key; otherwise it starts a CLI sign-in,
@@ -78,6 +89,17 @@ REQUIRED = [
     ("post", "/api/routines/{id}/triggers"),
     ("patch", "/api/routine-triggers/{id}"),
     ("post", "/api/routine-triggers/{id}/rotate-secret"),
+    ("get", "/api/instance/settings/experimental"),
+    ("patch", "/api/instance/settings/experimental"),
+    ("get", "/api/companies/{companyId}/environments"),
+    ("post", "/api/companies/{companyId}/environments"),
+    ("patch", "/api/environments/{id}"),
+    ("get", "/api/companies/{companyId}/projects"),
+    ("post", "/api/companies/{companyId}/projects"),
+    ("patch", "/api/projects/{id}"),
+    ("post", "/api/projects/{id}/workspaces"),
+    ("get", "/api/agents/{id}/instructions-bundle/file"),
+    ("put", "/api/agents/{id}/instructions-bundle/file"),
 ]
 
 # A routine's settings and what Paperclip assumes when the spec doesn't say.
@@ -90,11 +112,23 @@ TRIGGER_KEYS = ("enabled", "cronExpression", "timezone")
 SECRETS_TO = re.compile(r"paperclip-triggers/[a-z0-9-]+")
 
 # What Paperclip assumes when an agent's runtimeConfig.heartbeat doesn't say.
-HEARTBEAT_DEFAULTS = {"enabled": False, "intervalSec": 0, "wakeOnDemand": True}
+HEARTBEAT_DEFAULTS = {"enabled": False, "intervalSec": 0, "wakeOnDemand": True, "maxConcurrentRuns": 20}
 
+# Adapters that run a vendor's CLI. Here they run it on workbench over SSH,
+# where the CLI's login is, so they hold no secret in Paperclip.
+HARNESS_ADAPTERS = {"claude_local", "codex_local", "grok_local"}
 # Adapters whose settings this script changes. The OpenClaw adapter keeps its
 # gateway token and device key in the same settings, so it's only checked.
-PATCHABLE_ADAPTERS = {"hermes_gateway"}
+PATCHABLE_ADAPTERS = {"hermes_gateway"} | HARNESS_ADAPTERS
+# Their ACP engine can't use the login on the remote machine, so these run
+# the CLI instead.
+CLI_ENGINE_ADAPTERS = {"claude_local", "codex_local"}
+# A harness agent's instructions are one file, made from the files the spec
+# lists.
+INSTRUCTIONS_ENTRY = "AGENTS.md"
+# An SSH environment's settings that aren't its key.
+ENVIRONMENT_KEYS = ("host", "port", "username", "remoteWorkspacePath", "knownHosts", "strictHostKeyChecking",
+                    "useHostAuth")
 
 
 class Paperclip:
@@ -102,7 +136,7 @@ class Paperclip:
         self.base = base.rstrip("/")
         self.key = None
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, missing_ok=False):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method.upper())
         if self.key:
@@ -114,6 +148,8 @@ class Paperclip:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as err:
+            if missing_ok and err.code == 404:
+                return None
             detail = err.read().decode(errors="replace")[:300]
             sys.exit(f"{method.upper()} {path.split('?')[0]} failed: HTTP {err.code} {detail}")
         except urllib.error.URLError as err:
@@ -189,9 +225,103 @@ def check_routines(spec, spec_dir):
         sys.exit("the spec has webhook triggers, so it needs webhookTriggers.sopsFile and an https webhookTriggers.baseUrl")
 
 
+def check_harness(spec, spec_dir):
+    """Refuse a spec whose environments, projects or harness agents can't be applied, before signing in."""
+    environments = [env["name"] for env in spec.get("environments", [])]
+    if len(environments) != len(set(environments)):
+        sys.exit("two environments in the spec share a name")
+    for env in spec.get("environments", []):
+        config = env.get("config", {})
+        missing = [k for k in ENVIRONMENT_KEYS if k not in config]
+        if missing:
+            sys.exit(f"environment {env['name']} doesn't say {', '.join(missing)}")
+        if not config["useHostAuth"]:
+            sys.exit(f"environment {env['name']}: useHostAuth has to be true, so the CLIs use their own logins there")
+        if "privateKey" in config or "privateKeySecretRef" in config:
+            sys.exit(f"environment {env['name']}: its key goes in privateKey.sopsFile and .path, not in config")
+        key = env.get("privateKey", {})
+        if not (key.get("sopsFile") and key.get("path")):
+            sys.exit(f"environment {env['name']} needs privateKey.sopsFile and privateKey.path")
+        if not (spec_dir / key["sopsFile"]).is_file():
+            sys.exit(f"environment {env['name']}: {key['sopsFile']} doesn't exist")
+    projects = [project["name"] for project in spec.get("projects", [])]
+    if len(projects) != len(set(projects)):
+        sys.exit("two projects in the spec share a name")
+    for agent in spec["agents"]:
+        name = agent["name"]
+        efforts = {k: agent.get("adapterConfig", {}).get(k) for k in ("effort", "modelReasoningEffort", "reasoningEffort")}
+        if "max" in efforts.values():
+            sys.exit(f"agent {name} asks for max effort; xhigh is the most any agent gets")
+        if agent["adapterType"] not in HARNESS_ADAPTERS:
+            continue
+        if agent["adapterType"] in CLI_ENGINE_ADAPTERS and agent["adapterConfig"].get("engine") != "cli":
+            sys.exit(f"agent {name} needs engine cli: the ACP engine can't use the login on workbench")
+        if agent.get("runner") != "legacy":
+            sys.exit(f"agent {name} needs runner legacy: Paperclip's own runner brings binaries that don't run on NixOS")
+        if agent.get("environment") not in environments:
+            sys.exit(f"agent {name}: its environment {agent.get('environment')} isn't one in the spec")
+        if not agent.get("instructions"):
+            sys.exit(f"agent {name} has no instructions")
+        for part in agent["instructions"]:
+            if not (spec_dir / part["file"]).is_file():
+                sys.exit(f"agent {name}: {part['file']} doesn't exist")
+
+
+def instructions(agent, spec_dir):
+    """A harness agent's AGENTS.md: the files the spec lists, each under its heading if it has one."""
+    parts = []
+    for part in agent["instructions"]:
+        text = (spec_dir / part["file"]).read_text().strip()
+        parts.append(f"## {part['heading']}\n\n{text}" if part.get("heading") else text)
+    return "\n\n".join(parts) + "\n"
+
+
+def same_setting(key, want, have):
+    """Whether an adapter setting matches. Paperclip keeps env values as
+    {type: plain, value} and never shows them, so a value it hides counts as
+    the same; only the names can be checked."""
+    if key != "env" or not isinstance(want, dict) or not isinstance(have, dict):
+        return want == have
+    for name, value in want.items():
+        stored = have.get(name)
+        if isinstance(stored, dict) and stored.get("type") == "plain":
+            if stored.get("value") not in (REDACTED, value):
+                return False
+        elif stored != value:
+            return False
+    return True
+
+
+def differs(want, have):
+    """The keys of want that have doesn't match, looking inside objects so keys only Paperclip sets don't count."""
+    have = have or {}
+    out = {}
+    for key, value in want.items():
+        if isinstance(value, dict) and isinstance(have.get(key), dict):
+            if differs(value, have[key]):
+                out[key] = value
+        elif have.get(key) != value:
+            out[key] = value
+    return out
+
+
 def sops_path(path):
     """paperclip-triggers/fix-ci as sops wants it: ["paperclip-triggers"]["fix-ci"]."""
     return "".join(f'["{part}"]' for part in path.split("/"))
+
+
+def sops_env():
+    return {**os.environ, "SOPS_AGE_KEY_FILE": os.environ.get(
+        "SOPS_AGE_KEY_FILE", str(pathlib.Path.home() / ".config/sops/age/keys.txt"))}
+
+
+def sops_read(file, path):
+    """One value from a SOPS file, or exit saying why not. The value is never printed."""
+    done = subprocess.run(["sops", "decrypt", "--extract", sops_path(path), str(file)],
+                          env=sops_env(), capture_output=True, text=True)
+    if done.returncode != 0 or not done.stdout.strip():
+        sys.exit(f"sops can't read {path} from {file}: {done.stderr.strip()[:300] or 'it is empty'}")
+    return done.stdout
 
 
 class TriggerSecrets:
@@ -202,8 +332,7 @@ class TriggerSecrets:
         hooks = spec.get("webhookTriggers") or {}
         self.file = (spec_dir / hooks["sopsFile"]).resolve() if hooks.get("sopsFile") else None
         self.base = hooks.get("baseUrl", "").rstrip("/")
-        self.env = {**os.environ, "SOPS_AGE_KEY_FILE": os.environ.get(
-            "SOPS_AGE_KEY_FILE", str(pathlib.Path.home() / ".config/sops/age/keys.txt"))}
+        self.env = sops_env()
         self.checked = False
 
     def readable(self):
@@ -416,6 +545,132 @@ def apply_routines(pc, cid, spec, spec_dir, agents, write):
     return changes
 
 
+def apply_instance(pc, spec, write):
+    """The instance's experimental settings the spec names. Paperclip applies these to every company."""
+    want = (spec.get("instance") or {}).get("experimental") or {}
+    if not want:
+        return 0
+    have = pc.call("get", "/api/instance/settings/experimental")
+    patch = differs(want, have)
+    if not patch:
+        print("  = instance settings")
+        return 0
+    print("  ~ instance settings: " + ", ".join(f"{k} {show(have.get(k))} -> {show(v)}" for k, v in patch.items()))
+    if write:
+        pc.call("patch", "/api/instance/settings/experimental", patch)
+    return 1
+
+
+def apply_environments(pc, cid, spec, spec_dir, write):
+    """SSH environments, matched by name. Returns the changes and each environment's id."""
+    changes = 0
+    have = {env["name"]: env for env in pc.call("get", f"/api/companies/{cid}/environments")}
+    ids = {name: env["id"] for name, env in have.items()}
+    for env in spec.get("environments", []):
+        name = env["name"]
+        current = have.get(name)
+        key = env["privateKey"]
+        if current is None:
+            # Read it even on a dry run, so a key sops can't read shows up now.
+            private_key = sops_read((spec_dir / key["sopsFile"]).resolve(), key["path"])
+            changes += 1
+            print(f"  + environment {name} (ssh {env['config']['username']}@{env['config']['host']}, "
+                  f"key from {key['path']})")
+            if write:
+                body = {"name": name, "driver": "ssh", "config": {**env["config"], "privateKey": private_key}}
+                if "description" in env:
+                    body["description"] = env["description"]
+                ids[name] = pc.call("post", f"/api/companies/{cid}/environments", body)["id"]
+            continue
+        if current.get("driver") != "ssh":
+            print(f"  ! environment {name} uses {current.get('driver')}, the spec says ssh (not changed)")
+            continue
+        patch = {}
+        config = differs(env["config"], current.get("config"))
+        if config:
+            # Paperclip merges these into the stored settings, so the key stays.
+            patch["config"] = config
+        if "description" in env and current.get("description") != env["description"]:
+            patch["description"] = env["description"]
+        if not patch:
+            print(f"  = environment {name}")
+            continue
+        changes += 1
+        notes = [f"{k} {show((current.get('config') or {}).get(k))} -> {show(v)}" for k, v in config.items()]
+        if "description" in patch:
+            notes.append("description")
+        print(f"  ~ environment {name}: " + ", ".join(notes))
+        if write:
+            pc.call("patch", f"/api/environments/{current['id']}", patch)
+    for name in sorted(set(have) - {env["name"] for env in spec.get("environments", [])}):
+        print(f"  ? environment {name} exists only in Paperclip (left alone)")
+    return changes, ids
+
+
+def apply_projects(pc, cid, spec, write):
+    """Projects, matched by name: their settings, and a workspace on the spec's repo."""
+    changes = 0
+    have = {project["name"]: project for project in pc.call("get", f"/api/companies/{cid}/projects")}
+    for project in spec.get("projects", []):
+        name = project["name"]
+        current = have.get(name)
+        workspace = project.get("workspace")
+        if current is None:
+            changes += 1
+            print(f"  + project {name}" + (f" on {workspace['repoUrl']}" if workspace else ""))
+            if write:
+                body = {k: v for k, v in project.items() if k != "workspace"}
+                if workspace:
+                    body["workspace"] = {**workspace, "isPrimary": True}
+                pc.call("post", f"/api/companies/{cid}/projects", body)
+            continue
+        patch = {}
+        notes = []
+        for key in ("description", "status"):
+            if key in project and current.get(key) != project[key]:
+                patch[key] = project[key]
+                notes.append(f"{key} {show(current.get(key))} -> {show(project[key])}")
+        policy = project.get("executionWorkspacePolicy")
+        if policy is not None and differs(policy, current.get("executionWorkspacePolicy")):
+            # The spec's policy replaces Paperclip's whole.
+            patch["executionWorkspacePolicy"] = policy
+            notes.append("workspace policy")
+        repos = [w for w in current.get("workspaces") or [] if workspace and w.get("repoUrl") == workspace.get("repoUrl")]
+        add_workspace = bool(workspace) and not repos
+        if add_workspace:
+            notes.append(f"workspace on {workspace['repoUrl']}")
+        elif repos and differs({k: v for k, v in workspace.items() if k != "name"}, repos[0]):
+            print(f"  ! project {name}: its workspace on {workspace['repoUrl']} differs from the spec (change it in Paperclip)")
+        if not notes:
+            print(f"  = project {name}")
+            continue
+        changes += 1
+        print(f"  ~ project {name}: " + ", ".join(notes))
+        if write and patch:
+            pc.call("patch", f"/api/projects/{current['id']}", patch)
+        if write and add_workspace:
+            pc.call("post", f"/api/projects/{current['id']}/workspaces", {**workspace, "isPrimary": not current.get("workspaces")})
+    for name in sorted(set(have) - {project["name"] for project in spec.get("projects", [])}):
+        print(f"  ? project {name} exists only in Paperclip (left alone)")
+    return changes
+
+
+def apply_instructions(pc, agent_id, name, text, write):
+    """A harness agent's AGENTS.md, written as a new revision when it differs."""
+    detail = pc.call("get", f"/api/agents/{agent_id}/instructions-bundle/file?path={INSTRUCTIONS_ENTRY}",
+                     missing_ok=True) or {}
+    if detail.get("content") == text:
+        return False
+    print(f"  ~ agent {name}: instructions ({INSTRUCTIONS_ENTRY}) differ from the spec's")
+    if write:
+        pc.call("put", f"/api/agents/{agent_id}/instructions-bundle/file", {
+            "path": INSTRUCTIONS_ENTRY,
+            "content": text,
+            "baseRevisionId": (detail.get("revision") or {}).get("id"),
+        })
+    return True
+
+
 def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
     changes = 0
 
@@ -451,6 +706,12 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
     for name in sorted(set(labels) - {label["name"] for label in spec["labels"]}):
         print(f"  ? label {name} exists only in Paperclip (left alone)")
 
+    # Environments need the instance's experimental settings first.
+    changes += apply_instance(pc, spec, write)
+    made, environment_ids = apply_environments(pc, cid, spec, spec_dir, write)
+    changes += made
+    changes += apply_projects(pc, cid, spec, write)
+
     # Agents, in spec order so a manager exists before the agents reporting to it.
     secrets = pc.call("get", f"/api/companies/{cid}/secrets")
     secret_by_name = {s["name"]: s for s in secrets}
@@ -468,6 +729,36 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
         heartbeat = agent.get("heartbeat", {})
         role = agent.get("role", "general")
         have = agents.get(name)
+
+        if have is None and agent["adapterType"] in HARNESS_ADAPTERS:
+            environment_id = environment_ids.get(agent["environment"])
+            changes += 1
+            print(f"  + agent {name} ({role}, {agent['adapterType']} {agent['adapterConfig'].get('model')}, "
+                  f"in environment {agent['environment']}, reports to {manager or 'nobody'})")
+            if write:
+                if environment_id is None:
+                    sys.exit(f"agent {name}'s environment {agent['environment']} doesn't exist")
+                body = {
+                    "name": name,
+                    "role": role,
+                    "reportsTo": manager_id,
+                    "adapterType": agent["adapterType"],
+                    "runner": agent["runner"],
+                    "adapterConfig": agent["adapterConfig"],
+                    "defaultEnvironmentId": environment_id,
+                    "instructionsBundle": {"entryFile": INSTRUCTIONS_ENTRY,
+                                           "files": {INSTRUCTIONS_ENTRY: instructions(agent, spec_dir)}},
+                    "runtimeConfig": {"heartbeat": heartbeat},
+                    "permissions": {"canCreateAgents": agent.get("canCreateAgents", False)},
+                }
+                for key in ("title", "capabilities"):
+                    if key in agent:
+                        body[key] = agent[key]
+                created = pc.call("post", f"/api/companies/{cid}/agent-hires", body)["agent"]
+                if created.get("status") == "pending_approval":
+                    created = pc.call("post", f"/api/agents/{created['id']}/approve")
+                agents[name] = created
+            continue
 
         if have is None:
             if agent["adapterType"] not in PATCHABLE_ADAPTERS:
@@ -512,12 +803,20 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
             if manager_id is not None or manager is None:
                 patch["reportsTo"] = manager_id
             notes.append(f"reports to {manager or 'nobody'}")
+        if "environment" in agent:
+            environment_id = environment_ids.get(agent["environment"])
+            if have.get("defaultEnvironmentId") != environment_id or environment_id is None:
+                if environment_id is not None:
+                    patch["defaultEnvironmentId"] = environment_id
+                elif write:
+                    sys.exit(f"agent {name}'s environment {agent['environment']} doesn't exist")
+                notes.append(f"environment -> {agent['environment']}")
 
         if have.get("adapterType") != agent["adapterType"]:
             print(f"  ! agent {name} uses {have.get('adapterType')}, the spec says {agent['adapterType']} (not changed)")
         else:
             config = have.get("adapterConfig") or {}
-            drift = {k: v for k, v in agent["adapterConfig"].items() if config.get(k) != v}
+            drift = {k: v for k, v in agent["adapterConfig"].items() if not same_setting(k, v, config.get(k))}
             if drift and agent["adapterType"] in PATCHABLE_ADAPTERS:
                 # Paperclip merges these keys into the stored settings, so the
                 # API key and anything else not named here stay as they are.
@@ -526,7 +825,7 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
             elif drift:
                 for k, v in drift.items():
                     print(f"  ! agent {name}: {k} is {show(config.get(k))}, the spec says {show(v)} (change it in Paperclip)")
-            if agent["adapterType"] in PATCHABLE_ADAPTERS:
+            if agent["adapterType"] in PATCHABLE_ADAPTERS - HARNESS_ADAPTERS:
                 secret_id = secret_ref(config.get("apiKey"))
                 if secret_id is None:
                     print(f"  ! agent {name}: its API key isn't a company secret reference")
@@ -559,9 +858,18 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
                 # Any active member may assign tasks whatever this says.
                 pc.call("patch", f"/api/agents/{have['id']}/permissions",
                         {"canCreateAgents": agent["canCreateAgents"], "canAssignTasks": True})
-        else:
+
+        instructions_differ = False
+        if agent["adapterType"] in HARNESS_ADAPTERS and have.get("adapterType") == agent["adapterType"]:
+            instructions_differ = apply_instructions(pc, have["id"], name, instructions(agent, spec_dir), write)
+            changes += instructions_differ
+
+        if not notes and not instructions_differ:
             key_from = secret_name.get(secret_ref((have.get("adapterConfig") or {}).get("apiKey")))
-            print(f"  = agent {name}" + (f" (key from secret {key_from})" if key_from else ""))
+            where = f" (key from secret {key_from})" if key_from else ""
+            if "environment" in agent:
+                where = f" (in environment {agent['environment']})"
+            print(f"  = agent {name}{where}")
 
     for name in sorted(set(agents) - {agent["name"] for agent in spec["agents"]}):
         print(f"  ? agent {name} exists only in Paperclip (left alone)")
@@ -579,6 +887,7 @@ def main():
     spec_path = pathlib.Path(args.spec)
     spec = json.loads(spec_path.read_text())
     check_routines(spec, spec_path.parent)
+    check_harness(spec, spec_path.parent)
     pc = Paperclip(args.url)
 
     documented = pc.call("get", "/api/openapi.json").get("paths", {})
