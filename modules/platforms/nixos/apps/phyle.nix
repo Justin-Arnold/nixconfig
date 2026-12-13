@@ -18,5 +18,8 @@ in {
     ];
     # Phyle's Network section finds servers by mDNS, and the firewall drops the replies without this
     networking.firewall.allowedUDPPorts = [ 5353 ];
+    # Folders open in Phyle. VS Code claims them too, so name it. "Show in
+    # folder" needs nothing here: Phyle's D-Bus service comes with the package.
+    xdg.mime.defaultApplications."inode/directory" = "Phyle.desktop";
   };
 }
