@@ -29,5 +29,15 @@ mkProxmoxVm {
     enable = true;
     state = "started";
     comment = "Paperclip and the Hermes agents, managed by Terraform";
+    # Only these nodes have room for its 24 GiB. proxmox3 is first because
+    # it runs there now, so adding the rule moved nothing. Not strict: with
+    # all five down, HA may still try another node.
+    nodeAffinity.nodes = {
+      proxmox3 = 5;
+      proxmox1 = 4;
+      proxmox4 = 3;
+      proxmox2 = 2;
+      proxmox5 = 1;
+    };
   };
 }
