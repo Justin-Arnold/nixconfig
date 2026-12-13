@@ -124,7 +124,7 @@ in
 
   roles.paperclip = {
     enable = true;
-    image = "ghcr.io/paperclipai/paperclip:2026.1023.0@sha256:40f46940c4612ead131aebe6079cd4651f8cd1434af49f7c621887f4a452a62e";
+    image = "ghcr.io/paperclipai/paperclip:2026.1207.0@sha256:587d4519df5ddeb56b1f23f69692211f959b6ce7ed64dab8c91e8bec89d114f2";
     publicUrl = "https://paperclip.servicestack.xyz";
     # Sign-up stays off (the role's default) now that the board is claimed. A
     # fresh instance needs it on once to accept the bootstrap invite

@@ -1,10 +1,11 @@
 # Obsidian, and where Justin's vault is for the AI tools on this machine.
 #
 # The vault (his second brain) is on Obsidian Sync; connect it at
-# vault.path in Obsidian on each machine. Claude Code and Codex read the
-# pointer below in every session, and edit the vault with their own file
-# tools; Obsidian Sync carries the changes. The agents on the agents host
-# reach the same vault through its notes service (hosts/agents/notes.nix).
+# vault.path in Obsidian on each machine. Claude Code, Codex, Antigravity
+# (agy) and Grok Build read the pointer below in every session, and edit the
+# vault with their own file tools; Obsidian Sync carries the changes. The
+# agents on the agents host reach the same vault through its notes service
+# (hosts/agents/notes.nix).
 { config, pkgs, lib, osConfig, ... }:
 let
   pointer = ''
@@ -41,5 +42,7 @@ in
     # Read-only, so neither tool rewrites it; their settings files stay theirs.
     home.file.".claude/CLAUDE.md".text = pointer;
     home.file.".codex/AGENTS.md".text = pointer;
+    home.file.".gemini/GEMINI.md".text = pointer;
+    home.file.".grok/AGENTS.md".text = pointer;
   };
 }

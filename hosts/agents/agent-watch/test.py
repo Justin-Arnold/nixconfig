@@ -61,10 +61,13 @@ class Fake:
             # A run in flight doesn't count; the one before it decides.
             "a4": [run("a4", "running", minutes=1), run("a4", "succeeded", minutes=30)],
         }
+        # LAB-6 has waited a while on a question, which isn't stuck.
+        waiting = issue(6, "in_progress", 180, title="Review a pull request")
         self.issues = [
             issue(1, "in_progress", 180, title="Stuck with no run"),
             issue(2, "in_progress", 180, active=True),
             issue(3, "in_progress", 10),
+            waiting,
         ]
         self.labelled = {"lc": [issue(4, "todo", 5, title="Switch the agents host")], "ls": []}
         # Issues where the board might be wanted: one asks a question, one is
@@ -73,7 +76,7 @@ class Fake:
         self.asking = [
             issue(5, "blocked", 5, title="Update flake.lock",
                   unblock={"owner": "board", "action": "Pick hyprpanel's replacement"}),
-            issue(6, "in_progress", 5, title="Review a pull request"),
+            waiting,
             issue(7, "blocked", 5, unblock={"owner": {"agentId": "a1"}, "action": "Wait for LAB-3"}),
             issue(8, "in_review", 5),
         ]
@@ -278,8 +281,10 @@ code, sent = watch()
 check("clears what was fixed, and questions once answered", code == 0 and {k for k, p in sent.items() if p["severity"] == "cleared"} == {
     ("paperclip/engineer", "RunFailed"), ("paperclip/approval-ap123456", "ApprovalWaiting"), ("paperclip/LAB-1", "IssueStuck"),
     ("paperclip/LAB-5", "WaitingOnYou"), ("paperclip/LAB-6", "WaitingOnYou")})
-check("keeps what still holds", {k for k, p in sent.items() if p["severity"] != "cleared"} == {
-    ("paperclip/researcher", "RunFailed"), ("paperclip/LAB-4", "MarkedChange"), ("paperclip/budget-b1234567", "BudgetWarning")})
+check("keeps what still holds, and an issue answered but never woken is stuck",
+      {k for k, p in sent.items() if p["severity"] != "cleared"} == {
+          ("paperclip/researcher", "RunFailed"), ("paperclip/LAB-4", "MarkedChange"),
+          ("paperclip/budget-b1234567", "BudgetWarning"), ("paperclip/LAB-6", "IssueStuck")})
 
 fake.kuma_broken = True
 code, sent = watch()
@@ -385,6 +390,10 @@ code, sent = intake(lab_alert(20, triaged=35, history=[(t, s, m) for t, s, m in 
 check("but notes don't make it flap", sent.get(STALE, {}).get("severity") == "warning")
 code, sent = intake(late, triages=[{"id": "t1", "identifier": "LAB-50", "createdAt": ago(20)}])
 check("alerts waiting behind a triage open 20 minutes raise nothing", sent.get(STALE, {}).get("severity") == "cleared")
+fake.interactions["t1"] = [ask("x9")]
+code, sent = intake(late, triages=[{"id": "t1", "identifier": "LAB-50", "createdAt": ago(20)}])
+check("but one that's only waiting on the board's answer doesn't hold them", sent.get(STALE, {}).get("severity") == "warning")
+del fake.interactions["t1"]
 code, sent = intake(late, triages=[{"id": "t1", "identifier": "LAB-50", "createdAt": ago(90)},
                                    {"id": "t2", "identifier": "LAB-51", "createdAt": ago(10)}])
 check("behind one open over an hour, they raise it, naming it",

@@ -27,4 +27,4 @@ Then write one comment:
    `agents.notes.scan.allow` in nixconfig, as its code.
 
 Never write a value into a comment. Ask him as in "Asking Justin", with the
-codes and nothing more, and leave this issue blocked.
+codes and nothing more, and leave this issue as it says there.

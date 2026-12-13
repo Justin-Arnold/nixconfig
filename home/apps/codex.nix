@@ -20,9 +20,14 @@ in {
     inputs.codex-desktop-linux.homeManagerModules.default
   ];
 
-  home.packages = [
-    codexCli
-  ];
+  # Merged into Codex's own config.toml, which it and the desktop app write
+  # to as well. The MCP servers come from programs.mcp (agent-clis.nix).
+  programs.codex = {
+    enable = true;
+    package = codexCli;
+    mutableSettings = true;
+    enableMcpIntegration = true;
+  };
 
   programs.codexDesktopLinux = {
     enable = true;

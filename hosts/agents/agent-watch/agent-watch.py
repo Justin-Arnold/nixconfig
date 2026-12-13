@@ -8,8 +8,9 @@ the forwarder on lab118-services sends to the phone:
 
   RunFailed        an agent is in error, or its last finished run failed or
                    timed out (minor)
-  IssueStuck       an issue is in progress with no run and no activity for
-                   STUCK_AFTER_MINUTES (warning)
+  IssueStuck       an issue is in progress with no run, no question waiting
+                   for the board and no activity for STUCK_AFTER_MINUTES
+                   (warning)
   ApprovalWaiting  an approval waits on the board (warning)
   WaitingOnYou     an open issue has a question for the board, or is blocked
                    on the board (warning)
@@ -193,9 +194,11 @@ def watch(get, stuck_after, now, link=None):
             alerts.append(alert(agent["name"].lower(), "RunFailed", "minor", f"Paperclip: {agent['name']} failed",
                                 f"{agent['name']}: {what}" + (f": {short(reason)}" if reason else ".")))
 
+    # An agent that asks leaves its issue in progress, since Paperclip only
+    # lets the answer wake it from there. That's WaitingOnYou below, not stuck.
     for issue in get(f"{base}/issues?status=in_progress&limit=1000"):
         last = when(issue.get("lastActivityAt") or issue.get("updatedAt"))
-        if issue.get("activeRun") is None and last is not None and now - last > stuck_after:
+        if issue.get("activeRun") is None and last is not None and now - last > stuck_after and not pending(get, issue):
             alerts.append(alert(issue["identifier"], "IssueStuck", "warning", f"Paperclip: {issue['identifier']} is stuck",
                                 f"{issue['identifier']} has been in progress with no run since "
                                 f"{last:%Y-%m-%d %H:%M} UTC: {short(issue['title'])}"))
@@ -212,11 +215,10 @@ def watch(get, stuck_after, now, link=None):
     # blocked on the board, which only the board itself can do (Paperclip
     # refuses agents that name it). Issues blocked on other issues don't count.
     for issue in get(f"{base}/issues?status={ASKING_ISSUE}&limit=1000"):
-        pending = sorted((i for i in get(f"/api/issues/{issue['id']}/interactions") or [] if i.get("status") == "pending"),
-                         key=lambda i: i.get("createdAt") or "")
+        waiting = pending(get, issue)
         descriptor = issue.get("unblockDescriptor") or {}
-        if pending:
-            text = f"{issue['identifier']} asks: {short(question(pending[0]))}"
+        if waiting:
+            text = f"{issue['identifier']} asks: {short(question(waiting[0]))}"
         elif issue.get("status") == "blocked" and descriptor.get("owner") == "board":
             text = f"{issue['identifier']} waits on you: {short(descriptor.get('action') or issue['title'])}"
         else:
@@ -335,6 +337,13 @@ def untriaged(found, rules, now):
     return waiting
 
 
+def pending(get, issue):
+    """The issue's questions and confirmations the board hasn't answered,
+    oldest first."""
+    return sorted((i for i in get(f"/api/issues/{issue['id']}/interactions") or [] if i.get("status") == "pending"),
+                  key=lambda i: i.get("createdAt") or "")
+
+
 def intake(get, alerta_get, rules, now):
     """IntakeStale, unless every alert that's waiting is waiting behind a triage open less than an hour."""
     query = urllib.parse.urlencode([("environment", ENVIRONMENT), ("status", "open"), ("show-history", "true"),
@@ -349,6 +358,8 @@ def intake(get, alerta_get, rules, now):
     else:
         triages = get(f"/api/companies/{cid}/issues?" + urllib.parse.urlencode(
             [("originKind", "routine_execution"), ("originId", routine["id"]), ("status", WORKING), ("limit", "20")]))
+        # One that's asked Justin and ended its run is done with the alerts.
+        triages = [t for t in triages or [] if not pending(get, t)]
         oldest = min(triages or [], key=lambda i: i.get("createdAt") or "", default=None)
         if oldest is not None and now - (when(oldest.get("createdAt")) or now) <= TRIAGE_WAIT:
             return []

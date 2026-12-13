@@ -166,7 +166,7 @@ let
   # managed server, and the rest are built-in providers with their own setup.
   reservedProviderNames = [
     "local" "custom" "auto" "llamacpp" "llama.cpp" "llama-cpp" "ollama" "lmstudio" "vllm"
-    "openai" "openai-codex" "anthropic" "openrouter" "nous" "gemini"
+    "openai" "openai-codex" "anthropic" "openrouter" "nous" "gemini" "xai" "xai-oauth"
   ];
 
   # Side tasks that always get an explicit value in config.yaml. Hermes
@@ -499,6 +499,9 @@ let
         auxiliary = lib.genAttrs managedSideTasks (_: { provider = "auto"; model = ""; })
           // lib.mapAttrs (_: m: { inherit (m) provider; model = m.name; }) (cfg.sideTasks // config.auxiliary);
         model = { inherit (config.model) provider; default = config.model.name; };
+        # Always written, since Hermes keeps keys on disk that Nix stops
+        # setting: an empty entry hands the hint back to Hermes.
+        platform_hints.api_server = lib.optionalAttrs (cfg.apiServerHint != null) { replace = cfg.apiServerHint; };
         # Naming an MCP server here makes this an allowlist, so every server
         # the agent should see has to be named.
         platform_toolsets.api_server = config.toolsets
@@ -608,6 +611,18 @@ in
           };
         };
       });
+    };
+
+    apiServerHint = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        What every agent is told about where its words end up, in place of
+        Hermes' own API-server hint (platform_hints.api_server.replace).
+        Hermes' hint says the client is unknown, so write plain text with no
+        Markdown, but Paperclip renders Markdown, and without headings or
+        lists a long comment is a wall of text. Null keeps Hermes' hint.
+      '';
     };
 
     sideTasks = lib.mkOption {

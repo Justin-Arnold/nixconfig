@@ -41,7 +41,8 @@ them, and checks what came back:
             learn by reading the alert, and an alerta_alert call in its log.
             The alert is cleared afterwards. The phone gets both.
   ask       the researcher asks the board a two-option question on an issue
-            and leaves the issue blocked; agent-watch raises
+            and leaves the issue in progress, the only status Paperclip
+            lets an answer wake it from; agent-watch raises
             WaitingOnYou with a link to the issue; the smoke test answers as
             the board, picking the second option, and the researcher has to
             wake, comment the option it was given and close the issue, after
@@ -293,6 +294,34 @@ class Smoke:
                 idle = idle or time.monotonic()
                 if time.monotonic() - idle > 180:
                     raise Fail(f"{issue['identifier']}'s run ended and left it {last}")
+            if time.monotonic() > deadline:
+                raise Fail(f"{issue['identifier']} is still {last} after {self.args.timeout_minutes} minutes")
+            time.sleep(15)
+
+    def parked(self, issue, author, listing, kind):
+        """The issue and the item waiting on the board at listing (of that
+        kind), once the agent's run is over. A run that ends with nothing
+        waiting gets three minutes for a follow-up run before this gives up."""
+        deadline = time.monotonic() + self.args.timeout_minutes * 60
+        last, ran, idle = None, False, None
+        while True:
+            now = self.pc.call("get", f"/api/issues/{issue['id']}")
+            if now.get("status") != last:
+                last = now.get("status")
+                print(f"    {issue['identifier']} is {last}")
+            if now.get("activeRun"):
+                ran, idle = True, None
+            elif last in ("done", "cancelled"):
+                raise self.ended(issue, last, author)
+            else:
+                waiting = [i for i in self.pc.call("get", listing) or []
+                           if i.get("status") == "pending" and i.get("kind") == kind]
+                if waiting:
+                    return now, min(waiting, key=lambda i: i.get("createdAt") or "")
+                if ran:
+                    idle = idle or time.monotonic()
+                    if time.monotonic() - idle > 180:
+                        raise Fail(f"{issue['identifier']}'s run ended and left it {last} with nothing at {listing}")
             if time.monotonic() > deadline:
                 raise Fail(f"{issue['identifier']} is still {last} after {self.args.timeout_minutes} minutes")
             time.sleep(15)
@@ -754,18 +783,15 @@ printf 'Authorization: Key %s\n' "$(cat "$key")" \
             "An automated smoke test of asking Justin a question. Ask the board one question on this issue, "
             "as in \"Asking Justin\": `paperclipAskUserQuestions` with one single-choice question whose prompt is "
             f"`{prompt}` and two options, with ids `pine` and `oak` and labels Pine and Oak. Then set this "
-            "issue to blocked as in \"Asking Justin\" and end your run. When the answer wakes you, comment `answer <id>` "
+            "issue as \"Asking Justin\" says and end your run. When the answer wakes you, comment `answer <id>` "
             "with the id of the option that was picked, and set this issue to done."), assignee=researcher)
         listing = f"/api/issues/{issue['id']}/interactions"
         if self.args.by_hand:
             return self.ask_by_hand(issue, researcher, listing)
-        asked = self.wait(issue)
-        if asked["status"] != "blocked":
-            raise self.ended(issue, asked["status"], researcher)
-        question = next((i for i in self.pc.call("get", listing)
-                         if i.get("status") == "pending" and i.get("kind") == "ask_user_questions"), None)
-        if question is None:
-            raise Fail(f"{issue['identifier']} is blocked, but has no question waiting for the board")
+        asked, question = self.parked(issue, researcher, listing, "ask_user_questions")
+        if asked["status"] != "in_progress":
+            raise Fail(f"the researcher left {issue['identifier']} {asked['status']}, where the board's answer "
+                       "can't wake it")
         asks = (question.get("payload") or {}).get("questions") or []
         options = [o.get("id") for o in (asks[0].get("options") if asks else None) or []]
         if len(options) < 2:

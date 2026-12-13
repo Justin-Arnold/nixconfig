@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins @paperclipai/mcp-server to the Paperclip release on the agents VM.",
   "dependencies": {
-    "@paperclipai/mcp-server": "2026.1023.0"
+    "@paperclipai/mcp-server": "2026.1207.0"
   }
 }

@@ -31,6 +31,42 @@ let
   # limit and credits. Only agents that name it get the key.
   claude = name: { provider = "anthropic"; inherit name; };
 
+  # Grok through xAI's own sign-in on Justin's X Premium plan, a device code
+  # per agent like Codex (`sudo hermes-agent <name> auth add xai-oauth`).
+  # Its weekly pool is small and Grok Bot shares it, so it's only ever a
+  # fallback, from another family than Codex: it costs nothing until Codex
+  # fails. An agent that isn't signed in yet skips it.
+  grok = name: { provider = "xai-oauth"; inherit name; };
+
+  # Which model does which job. When another family leads, change it here,
+  # and keep the reviewer on a different family from the engineer and infra
+  # (an assertion below holds that).
+  lanes = {
+    # GPT-6.3 Astra, in Codex since 2026-12-11. OpenAI puts it ahead of Opus
+    # 5.5 on Terminal-Bench 4.1 at about a third of the cost per task, and
+    # it gets about 3x the plan's usage of 6.2.
+    best = codex "gpt-6.3-astra";
+    # What the agents ran on before Astra, known to work with them.
+    previous = codex "gpt-6.1-sol";
+    middle = codex "gpt-6.1-terra";
+    middlePrevious = codex "gpt-5.6-terra";
+    grok = grok "grok-4.6";
+    opus = claude "claude-opus-5-5";
+    sonnet = claude "claude-sonnet-5-5";
+  };
+
+  # Effort is what eats a plan, so xhigh is the most any agent gets, and
+  # none gets max, ultra or Codex's persistent mode.
+  allowedEfforts = [ "minimal" "low" "medium" "high" "xhigh" ];
+
+  # A model's family, by its provider, for keeping review in another family.
+  familyOf = m: {
+    openai-codex = "OpenAI";
+    anthropic = "Anthropic";
+    xai-oauth = "xAI";
+    gemini = "Google";
+  }.${m.provider} or m.provider;
+
   # Justin's vault (./notes.nix), for every agent once it's on.
   notes = config.agents.notes.enable && config.agents.notes.toAgents;
 
@@ -42,12 +78,12 @@ let
     + builtins.readFile ./souls/asking-justin.md;
 
   # workbench, where the engineer's, reviewer's and infra's terminal and file
-  # tools act. Its host key is `cat /etc/ssh/ssh_host_ed25519_key.pub` there,
-  # null until it's installed; with it, each of them logs in as
-  # agent-<name> with hermes/<name>/ssh-key and gets the terminal and file
-  # toolsets.
-  workbench = "10.0.0.153";
-  workbenchHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm";
+  # tools act. Its address and host key are in its facts; with the key, each
+  # of them logs in as agent-<name> with hermes/<name>/ssh-key and gets the
+  # terminal and file toolsets.
+  workbenchFacts = import ../workbench/facts.nix;
+  workbench = workbenchFacts.address;
+  workbenchHostKey = workbenchFacts.sshHostKey;
   onWorkbench = workbenchHostKey != null;
 
   # The toolsets and terminal of an agent that works on workbench.
@@ -120,11 +156,14 @@ in
     # Codex's middle tier. Left unset they'd run on each agent's main model,
     # which for the reviewer is Claude on the metered key.
     sideTasks = {
-      title_generation = codex "gpt-6.1-terra";
-      background_review = codex "gpt-6.1-terra";
+      title_generation = lanes.middle;
+      background_review = lanes.middle;
     };
 
     anthropic.keySecret = "anthropic/api-key";
+
+    # Paperclip shows what they write as Markdown, so they write for it.
+    apiServerHint = builtins.readFile ./souls/paperclip-writing.md;
 
     # Jev, TypeSafe's decision model, as a tool for every agent; each SOUL.md
     # says when to use it. What they send it is text from Paperclip or public
@@ -164,8 +203,9 @@ in
       coordinator = {
         uid = 3201;
         port = 8642;
-        model = codex "gpt-6.1-sol";
-        fallbacks = [ (codex "gpt-6-sol") (claude "claude-opus-5-5") ];
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok lanes.opus ];
+        settings.agent.reasoning_effort = "medium";
         soul = soulOf "coordinator";
         secrets = paperclipKey "coordinator";
         observe.enable = observing;
@@ -176,8 +216,9 @@ in
       engineer = onWorkbenchAs "engineer" // {
         uid = 3202;
         port = 8643;
-        model = codex "gpt-6.1-sol";
-        fallbacks = [ (codex "gpt-6-sol") (claude "claude-opus-5-5") ];
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok lanes.opus ];
+        settings.agent.reasoning_effort = "high";
         soul = soulOf "engineer";
         secrets = paperclipKey "engineer";
       };
@@ -190,8 +231,8 @@ in
       reviewer = onWorkbenchAs "reviewer" // {
         uid = 3204;
         port = 8645;
-        model = claude "claude-opus-5-5";
-        fallbacks = [ (claude "claude-sonnet-5-5") (codex "gpt-6.1-sol") ];
+        model = lanes.opus;
+        fallbacks = [ lanes.sonnet lanes.grok lanes.best ];
         soul = soulOf "reviewer";
         secrets = paperclipKey "reviewer";
         extraDenyCommands = [ "git push*" "gh pr create*" "gh pr edit*" "gh pr close*" "gh pr ready*" ];
@@ -203,21 +244,23 @@ in
       infra = onWorkbenchAs "infra" // {
         uid = 3205;
         port = 8646;
-        model = codex "gpt-6.1-sol";
-        fallbacks = [ (codex "gpt-6-sol") (claude "claude-opus-5-5") ];
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok lanes.opus ];
+        settings.agent.reasoning_effort = "high";
         soul = soulOf "infra";
         secrets = paperclipKey "infra";
         observe.enable = observing;
       };
 
       # Answers questions and writes them up, on Codex like the coordinator.
-      # Its fallbacks stay on Codex: it has no Anthropic key. The only agent
-      # that searches the web.
+      # Its fallbacks stay off Claude: it has no Anthropic key. The only
+      # agent that searches the web.
       researcher = {
         uid = 3203;
         port = 8644;
-        model = codex "gpt-6.1-sol";
-        fallbacks = [ (codex "gpt-6-sol") (codex "gpt-6.1-terra") ];
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok ];
+        settings.agent.reasoning_effort = "medium";
         soul = soulOf "researcher";
         secrets = paperclipKey "researcher";
         observe.enable = observing;
@@ -228,12 +271,13 @@ in
       # Watches the lab: triages the alerts n8n hands it and
       # writes the daily health review (Paperclip routines). It only reads,
       # and has no terminal. Codex's middle tier, since it runs up to 30
-      # times a day on the same plan as the others.
+      # times a day on the same plan as the others, at low effort.
       monitor = {
         uid = 3206;
         port = 8647;
-        model = codex "gpt-6.1-terra";
-        fallbacks = [ (codex "gpt-5.6-terra") ];
+        model = lanes.middle;
+        fallbacks = [ lanes.middlePrevious lanes.grok ];
+        settings.agent.reasoning_effort = "low";
         soul = soulOf "monitor";
         secrets = paperclipKey "monitor";
         observe.enable = observing;
@@ -278,6 +322,16 @@ in
   assertions = [ {
     assertion = lib.all (c: lib.elem c agents.reviewer.settings.approvals.deny) [ "git push*" "gh pr create*" "gh pr edit*" ];
     message = "agents: the reviewer must not be able to push or change pull requests (its extraDenyCommands).";
+  } {
+    # A review only catches what the writer's model misses if it comes
+    # from another family.
+    assertion = lib.all (w: familyOf agents.reviewer.model != familyOf agents.${w}.model) [ "engineer" "infra" ];
+    message = "agents: the reviewer's model must come from another family than the engineer's and infra's (lanes).";
+  } {
+    assertion = lib.all (a: lib.all (e: e == "" || lib.elem e allowedEfforts)
+      ([ (a.settings.agent.reasoning_effort or "") ] ++ lib.attrValues (a.settings.agent.reasoning_overrides or { })))
+      (lib.attrValues agents);
+    message = "agents: reasoning effort goes up to xhigh at most (${toString allowedEfforts}); max, ultra and persistent eat the plans.";
   } {
     # Its routines start on their own, so it may only read.
     assertion = agents.monitor.terminal.ssh == null && !(lib.elem "terminal" agents.monitor.toolsets)

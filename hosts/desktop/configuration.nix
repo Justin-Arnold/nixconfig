@@ -132,5 +132,7 @@
     imports = [ 
       ../../home/roles/provisioning-runner.nix
     ];
+    # Paperclip in the coding CLIs (home/apps/agent-clis.nix).
+    agentClis.paperclip.enable = true;
   };
 }

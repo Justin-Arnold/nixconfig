@@ -18,7 +18,7 @@ buildNpmPackage {
     fileset = lib.fileset.unions [ ./package.json ./package-lock.json ./run-id.mjs ];
   };
 
-  npmDepsHash = "sha256-N0DMGr/jVMvW+x7PfWi77HQ5p8GC2FyvoS97fiBMycw=";
+  npmDepsHash = "sha256-vbC1m7nqAA0ZHeNVDQYjyO5hjy6Z9ocEHlNycaVUrko=";
   npmFlags = [ "--ignore-scripts" ];
   dontNpmBuild = true;
 
