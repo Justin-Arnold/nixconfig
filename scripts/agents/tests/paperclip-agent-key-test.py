@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCRIPT = sys.argv[1]
 SIGN_IN = "pcp_board_" + "cd" * 24
+BOARD = "pcp_board_" + "ef" * 24
 COMPANY = "c0000000-0000-4000-8000-000000000001"
 RESEARCHER = "a0000000-0000-4000-8000-000000000002"
 MONITOR = "a0000000-0000-4000-8000-000000000003"
@@ -33,7 +34,8 @@ MONITOR = "a0000000-0000-4000-8000-000000000003"
 
 class Fake:
     def __init__(self):
-        self.signed_in = set()
+        # The board key from PAPERCLIP_BOARD_KEY works from the start.
+        self.signed_in = {BOARD}
         self.keys = []
         self.made = 0
         self.lock = threading.Lock()
@@ -128,9 +130,12 @@ age_key = tmp / "keys.txt"
 age_key.write_text("AGE-SECRET-KEY-1EXAMPLE\n")
 
 
-def run(url, *args, fail=False, age=str(age_key)):
+def run(url, *args, fail=False, age=str(age_key), board=None):
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "SOPS_AGE_KEY_FILE": age}
     env.pop("FAKE_SOPS_FAIL", None)
+    env.pop("PAPERCLIP_BOARD_KEY", None)
+    if board:
+        env["PAPERCLIP_BOARD_KEY"] = board
     if fail:
         env["FAKE_SOPS_FAIL"] = "1"
     record.unlink(missing_ok=True)
@@ -164,14 +169,14 @@ check("the key goes to sops set on stdin, JSON-encoded, at paperclip-events/pape
       and sops["args"][2].endswith("secrets/hosts/agents.yaml") and sops["args"][3] == '["paperclip-events"]["paperclip-key"]'
       and json.loads(sops["stdin"]) == first["token"] and sops["age"] == str(age_key))
 check("it says where the key went", "at paperclip-events/paperclip-key" in out)
-check("it revokes its sign-in key", not fake.signed_in)
+check("it revokes its sign-in key", fake.signed_in == {BOARD})
 
 code, out, sops = run(url, "paperclip-events", fail=True)
 outputs.append(out)
 check("when sops fails, the new key is revoked and the run fails",
       code != 0 and "sops couldn't set" in out and fake.active() == ["k1"]
       and next(k for k in fake.keys if k["id"] == "k2")["revokedAt"])
-check("it revokes its sign-in key after a failure", not fake.signed_in)
+check("it revokes its sign-in key after a failure", fake.signed_in == {BOARD})
 
 code, out, sops = run(url, "paperclip-events")
 outputs.append(out)
@@ -192,6 +197,13 @@ check("n8n's key goes to automation.yaml, at paperclip/n8n-key",
       and any(k["name"] == "n8n" and not k["revokedAt"] for k in fake.keys))
 made = fake.made
 
+code, out, sops = run(url, "n8n", board=BOARD)
+outputs.append(out)
+check("with PAPERCLIP_BOARD_KEY it uses that key and asks for no sign-in",
+      code == 0 and "Approve this sign-in" not in out and fake.made == made + 1)
+check("  ...and never revokes it", BOARD in fake.signed_in)
+made = fake.made
+
 code, out, sops = run(url, "something-else")
 outputs.append(out)
 check("an unknown service is refused before it signs in", code != 0 and "invalid choice" in out
@@ -202,7 +214,8 @@ outputs.append(out)
 check("a missing age key stops the run before it signs in", code != 0 and "no age key" in out
       and "Approve this sign-in" not in out and fake.made == made)
 
-check("no key is ever printed", all(k["token"] not in o and SIGN_IN not in o for k in fake.keys for o in outputs))
+check("no key is ever printed", all(k["token"] not in o and SIGN_IN not in o and BOARD not in o
+                                    for k in fake.keys for o in outputs))
 
 server.shutdown()
 if failures:

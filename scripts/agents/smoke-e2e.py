@@ -195,10 +195,12 @@ def gh(*args):
 
 def remote(host, script, user=None, **values):
     """Runs a bash script on host with sudo, as root or as user. Values are
-    set as shell variables first, quoted."""
+    set as shell variables first, quoted. A user gets a login shell, so it
+    has its own PATH and not mine: my profile on workbench has a plain gh
+    ahead of the one that brings the machine account's token."""
     prelude = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in values.items())
-    sudo = ["sudo", "-H", "-u", user] if user else ["sudo"]
-    return run(["ssh", "-o", "BatchMode=yes", host, *sudo, "bash", "-s"], stdin=prelude + script)
+    shell = ["sudo", "-H", "-u", user, "bash", "--login", "-s"] if user else ["sudo", "bash", "-s"]
+    return run(["ssh", "-o", "BatchMode=yes", host, *shell], stdin=prelude + script)
 
 
 def seconds_between(earlier, later):

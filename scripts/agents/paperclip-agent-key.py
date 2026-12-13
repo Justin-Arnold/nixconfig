@@ -7,14 +7,15 @@ Paperclip's live events take agent keys only, and an agent key can't change
 anything outside that agent's reach. SERVICES says which agent each one's
 key belongs to, and which SOPS file and path it goes to.
 
-It signs in like paperclip-apply.py, with a link to approve in the browser
-where you're signed in to Paperclip. Then it:
+It signs in like paperclip-apply.py: with PAPERCLIP_BOARD_KEY set it uses
+that key, and otherwise it gives a link to approve in the browser where
+you're signed in to Paperclip. Then it:
 
 1. makes a key named after the service on its agent, with no scope, since
    the live events refuse a scoped key;
 2. writes it to the service's place in SOPS with `sops set`, passing the
    value on stdin;
-3. revokes its own sign-in key.
+3. revokes its own sign-in key, if it signed in (never PAPERCLIP_BOARD_KEY).
 
 If SOPS can't take it, the new key is revoked, so none is left unused. A key
 of that name made earlier keeps working until you revoke it, so the running
@@ -45,6 +46,10 @@ SERVICES = {
     # n8n on the automation VM, which reads the triage routine's open issues and nothing else
     # (n8n-apply.py holds that credential to one GET).
     "n8n": ("Researcher", "secrets/hosts/automation.yaml", '["paperclip"]["n8n-key"]'),
+    # Hermes agents' own keys, for their Paperclip tools (hosts/agents/agents.nix,
+    # withPaperclipKey).
+    "evaluator": ("Evaluator", "secrets/hosts/agents.yaml", '["hermes"]["evaluator"]["paperclip-key"]'),
+    "scout": ("Scout", "secrets/hosts/agents.yaml", '["hermes"]["scout"]["paperclip-key"]'),
 }
 
 
@@ -87,7 +92,10 @@ def main():
 
     apply = load_apply()
     pc = apply.Paperclip(args.url)
-    pc.key = apply.sign_in(pc, command="paperclip-agent-key", client="scripts/agents/paperclip-agent-key.py")
+    pc.key = os.environ.get("PAPERCLIP_BOARD_KEY")
+    signed_in = not pc.key
+    if signed_in:
+        pc.key = apply.sign_in(pc, command="paperclip-agent-key", client="scripts/agents/paperclip-agent-key.py")
     try:
         agent = find_agent(pc, agent_name)
         if args.revoke_old:
@@ -113,10 +121,11 @@ def main():
             print(f"{len(older)} older {args.service} key(s) still work. Once {args.service} uses the new one, "
                   "run this again with --revoke-old.")
     finally:
-        try:
-            pc.call("post", "/api/cli-auth/revoke-current")
-        except SystemExit as err:
-            print(f"couldn't revoke this run's sign-in key: {err}", file=sys.stderr)
+        if signed_in:
+            try:
+                pc.call("post", "/api/cli-auth/revoke-current")
+            except SystemExit as err:
+                print(f"couldn't revoke this run's sign-in key: {err}", file=sys.stderr)
 
 
 if __name__ == "__main__":

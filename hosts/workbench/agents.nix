@@ -112,6 +112,13 @@ in
       engineer = { uid = 3302; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOc8FUXO9eZx+gHjhspUd9TkuQjY6EmV6hQO8PtdszlQ hermes-engineer@agents"; };
       reviewer = { uid = 3304; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIsKmq7E0NybXkmvaJitV2vUqY+aySmkVnYd1tL3+QJS hermes-reviewer@agents"; };
       infra = { uid = 3305; publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII6+doCJGGnlBkECECWRuJ5o0WDMM2cPbN9Dp7BGfvF8 hermes-infra@agents"; };
+      # Scores the lanes' pull requests with lane-eval, whose checks run on
+      # Node like the tasks.
+      evaluator = {
+        uid = 3307;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIINWvaW+Y/KOlnDE+TDbfFTVt3EJ2myz+F0FYJRraYvJ hermes-evaluator@agents";
+        packages = [ (pkgs.callPackage ../../scripts/agents/lane-eval/package.nix { }) pkgs.nodejs ];
+      };
 
       # Paperclip's harness agents. Paperclip's bridge for the run's API
       # calls needs node, and its workspace transfers need git and tar, which

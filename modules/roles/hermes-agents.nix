@@ -122,9 +122,10 @@ let
     "discord" "discord_admin" "yuanbao" "feishu_doc" "feishu_drive" "web" "search" "x_search"
   ];
 
-  # Paperclip MCP tools an agent may use. Left out: the raw API escape hatch,
-  # approval decisions (the board's job), workspace service control, revision
-  # restores and outside connections. Paperclip's own key checks apply too.
+  # Paperclip MCP tools an agent may use. Left out: the raw API escape hatch
+  # (unless paperclipApi.enable), approval decisions (the board's job),
+  # workspace service control, revision restores and outside connections.
+  # Paperclip's own key checks apply too.
   paperclipTools = [
     "paperclipMe" "paperclipInboxLite" "paperclipGetHeartbeatContext"
     "paperclipListIssues" "paperclipGetIssue" "paperclipCreateIssue" "paperclipUpdateIssue"
@@ -321,6 +322,17 @@ let
         '';
       };
 
+      paperclipApi.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether this agent also gets paperclipApiRequest, the raw API, for
+          what the other Paperclip tools can't reach, such as runs and costs.
+          It takes any method, so the agent's soul says to only read; the
+          agent's key still limits it to what an agent may do.
+        '';
+      };
+
       secrets = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         default = { };
@@ -374,7 +386,7 @@ let
               # Hermes fills this from .env when it starts the server.
               PAPERCLIP_API_KEY = "\${PAPERCLIP_AGENT_KEY}";
             };
-            tools.include = paperclipTools;
+            tools.include = paperclipTools ++ lib.optional config.paperclipApi.enable "paperclipApiRequest";
             sampling.enabled = false;
           };
         })

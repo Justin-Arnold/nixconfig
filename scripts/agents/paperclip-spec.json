@@ -223,6 +223,45 @@
       "canCreateAgents": false
     },
     {
+      "name": "Evaluator",
+      "role": "researcher",
+      "title": "Checks the lanes against evidence",
+      "reportsTo": "Coordinator",
+      "adapterType": "hermes_gateway",
+      "adapterConfig": {
+        "apiBaseUrl": "http://127.0.0.1:8648",
+        "sessionKeyStrategy": "issue",
+        "timeoutSec": 2400
+      },
+      "apiKeySecret": "evaluator-api-key",
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Scout",
+      "role": "researcher",
+      "title": "Watches for new models and releases",
+      "reportsTo": "Coordinator",
+      "adapterType": "hermes_gateway",
+      "adapterConfig": {
+        "apiBaseUrl": "http://127.0.0.1:8649",
+        "sessionKeyStrategy": "issue",
+        "timeoutSec": 900
+      },
+      "apiKeySecret": "scout-api-key",
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1,
+        "maxDailyRuns": 10
+      },
+      "canCreateAgents": false
+    },
+    {
       "name": "Concierge",
       "role": "general",
       "reportsTo": "Coordinator",
@@ -495,6 +534,57 @@
         }
       ],
       "triggers": []
+    },
+    {
+      "title": "Lane scoreboard",
+      "assignee": "Evaluator",
+      "descriptionFile": "routines/lane-scoreboard.md",
+      "priority": "low",
+      "concurrencyPolicy": "skip_if_active",
+      "catchUpPolicy": "skip_missed",
+      "variables": [],
+      "triggers": [
+        {
+          "label": "weekly",
+          "kind": "schedule",
+          "cronExpression": "30 7 * * 1",
+          "timezone": "America/New_York"
+        }
+      ]
+    },
+    {
+      "title": "Lane eval",
+      "assignee": "Evaluator",
+      "descriptionFile": "routines/lane-eval.md",
+      "priority": "low",
+      "concurrencyPolicy": "skip_if_active",
+      "catchUpPolicy": "skip_missed",
+      "variables": [],
+      "triggers": [
+        {
+          "label": "monthly",
+          "kind": "schedule",
+          "cronExpression": "0 8 1 * *",
+          "timezone": "America/New_York"
+        }
+      ]
+    },
+    {
+      "title": "Scout's daily look",
+      "assignee": "Scout",
+      "descriptionFile": "routines/scout.md",
+      "priority": "low",
+      "concurrencyPolicy": "skip_if_active",
+      "catchUpPolicy": "skip_missed",
+      "variables": [],
+      "triggers": [
+        {
+          "label": "daily",
+          "kind": "schedule",
+          "cronExpression": "45 7 * * *",
+          "timezone": "America/New_York"
+        }
+      ]
     }
   ],
   "webhookTriggers": {

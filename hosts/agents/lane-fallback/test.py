@@ -84,11 +84,13 @@ class Fake:
             issue(8, "codex", "code-large"),                 # not a quota failure
             issue(9, "codex", "code-large"),                 # too old
             issue(10, "codex", "made-up"),                   # a class the table doesn't have
+            dict(issue(11, "codex", None), kvLabels={"eval": "duration"}),  # an eval run: stays
         ]}
         self.runs = [run(1, "codex", "i1"), run(2, "codex", "i2"), run(3, "claude", "i3"), run(4, "codex", "i4"),
                      run(5, "codex", "i5"), run(6, "codex", "i6"), run(7, "codex", "i7"),
                      run(8, "codex", "i8", code="adapter_failed"), run(9, "codex", "i9", hours=72),
-                     run(10, "codex", "i1", status="succeeded", code=None), run(11, "codex", "i10")]
+                     run(10, "codex", "i1", status="succeeded", code=None), run(11, "codex", "i10"),
+                     run(12, "codex", "i11")]
         self.patches = []
         self.lock = threading.Lock()
 
@@ -198,12 +200,14 @@ check("an issue that's moved on, a run that isn't about quota, and an old run ar
 seven = patches.get("LAB-7", {})
 check("a class with no review stage moves without one", seven.get("assigneeAgentId") == "claude"
       and "executionPolicy" not in seven and "reviewing" not in seven.get("comment", ""))
+check("a lane eval run stays on its lane, saying why",
+      set(patches.get("LAB-11", {})) == {"comment"} and "lane eval run" in patches["LAB-11"]["comment"])
 
 before = len(fake.patches)
 proc = lane_fallback()
 check("a second pass changes nothing", proc.returncode == 0 and len(fake.patches) == before)
 check("it keeps which runs it handled", set(json.loads((tmp / "state" / "handled.json").read_text()))
-      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11"})
+      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12"})
 
 server.shutdown()
 if failures:

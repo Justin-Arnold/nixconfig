@@ -14,7 +14,7 @@
 # to withPaperclipKey. Until then the agent runs without Paperclip tools.
 { config, lib, pkgs, ... }:
 let
-  withPaperclipKey = [ "coordinator" "engineer" "researcher" "reviewer" "infra" "monitor" ];
+  withPaperclipKey = [ "coordinator" "engineer" "researcher" "reviewer" "infra" "monitor" "evaluator" "scout" ];
 
   paperclipKey = name:
     lib.optionalAttrs (lib.elem name withPaperclipKey) { PAPERCLIP_AGENT_KEY = "hermes/${name}/paperclip-key"; };
@@ -86,8 +86,8 @@ let
     hermes = agents;
   };
 
-  # workbench, where the engineer's, reviewer's and infra's terminal and file
-  # tools act. Its address and host key are in its facts; with the key, each
+  # workbench, where the engineer's, reviewer's, infra's and the evaluator's
+  # terminal and file tools act. Its address and host key are in its facts; with the key, each
   # of them logs in as agent-<name> with hermes/<name>/ssh-key and gets the
   # terminal and file toolsets.
   workbenchFacts = import ../workbench/facts.nix;
@@ -262,8 +262,8 @@ in
       };
 
       # Answers questions and writes them up, on Codex like the coordinator.
-      # Its fallbacks stay off Claude: it has no Anthropic key. The only
-      # agent that searches the web.
+      # Its fallbacks stay off Claude: it has no Anthropic key. It and the
+      # scout are the agents that search the web.
       researcher = {
         uid = 3203;
         port = 8644;
@@ -290,6 +290,41 @@ in
         soul = soulOf "monitor";
         secrets = paperclipKey "monitor";
         observe.enable = observing;
+      };
+
+      # Checks the routing table against evidence: a weekly scoreboard from
+      # what Paperclip recorded, and a monthly eval that gives every lane the
+      # same tasks (scripts/agents/lane-eval). It scores on workbench, where
+      # it can read and run the lanes' pull requests but not push or change
+      # them, and proposes routing changes as issues. The raw Paperclip API
+      # is for runs and costs, which no other Paperclip tool reads.
+      evaluator = onWorkbenchAs "evaluator" // {
+        uid = 3207;
+        port = 8648;
+        model = lanes.best;
+        fallbacks = [ lanes.previous lanes.grok ];
+        settings.agent.reasoning_effort = "medium";
+        soul = soulWith "evaluator" routing.section;
+        secrets = paperclipKey "evaluator";
+        github.enable = withGithubToken;
+        paperclipApi.enable = true;
+        extraDenyCommands = [ "git push*" "gh pr create*" "gh pr edit*" "gh pr merge*" "gh pr ready*" ];
+      };
+
+      # Looks once a day for new models in the lanes' CLIs and new releases
+      # of what the lab runs, and asks Justin about what it finds. Codex's
+      # middle tier at low effort, like the monitor: most days it finds
+      # nothing.
+      scout = {
+        uid = 3208;
+        port = 8649;
+        model = lanes.middle;
+        fallbacks = [ lanes.middlePrevious lanes.grok ];
+        settings.agent.reasoning_effort = "low";
+        soul = soulOf "scout";
+        secrets = paperclipKey "scout";
+        github.enable = withGithubToken;
+        web.enable = config.agents.searxng.enable;
       };
     };
   };
@@ -347,10 +382,20 @@ in
       (lib.attrValues agents);
     message = "agents: reasoning effort goes up to xhigh at most (${toString allowedEfforts}); max, ultra and persistent eat the plans.";
   } {
-    # Its routines start on their own, so it may only read.
-    assertion = agents.monitor.terminal.ssh == null && !(lib.elem "terminal" agents.monitor.toolsets)
-      && !(lib.elem "file" agents.monitor.toolsets);
-    message = "agents: the monitor must have no terminal or file tools.";
+    # Their routines start on their own, so they may only read.
+    assertion = lib.all (a: a.terminal.ssh == null && !(lib.elem "terminal" a.toolsets) && !(lib.elem "file" a.toolsets))
+      [ agents.monitor agents.scout ];
+    message = "agents: the monitor and the scout must have no terminal or file tools.";
+  } {
+    # The evaluator's routines start on their own too. Its terminal is on
+    # workbench, to run the lanes' pull requests, and it scores them, so it
+    # mustn't be able to change them.
+    assertion = lib.all (c: lib.elem c agents.evaluator.settings.approvals.deny)
+      [ "git push*" "gh pr create*" "gh pr edit*" "gh pr merge*" ];
+    message = "agents: the evaluator must not be able to push, open, change or merge pull requests (its extraDenyCommands).";
+  } {
+    assertion = lib.attrNames (lib.filterAttrs (_: a: a.paperclipApi.enable) agents) == [ "evaluator" ];
+    message = "agents: only the evaluator gets Paperclip's raw API (paperclipApi.enable).";
   } {
     # The vault is everyone's or no one's; its socket isn't IP, so egress
     # needs nothing for it.

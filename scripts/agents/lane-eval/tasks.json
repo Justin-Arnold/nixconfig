@@ -1,0 +1,6 @@
+[
+  { "name": "duration", "class": "code-small", "title": "Parse durations", "checks": 32 },
+  { "name": "inventory", "class": "code-large", "title": "Categories for the inventory", "checks": 13 },
+  { "name": "slots", "class": "hard-bug", "title": "Booking offers times that are taken", "checks": 12 },
+  { "name": "logs", "class": "big-read", "title": "Why checkout went down", "checks": 5 }
+]

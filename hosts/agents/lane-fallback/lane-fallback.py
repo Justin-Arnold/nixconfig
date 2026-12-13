@@ -13,7 +13,8 @@ the issue.
 The class is the issue's key-value label `class`, which the coordinator
 sets. An issue without one the table knows goes back to the coordinator to
 route again. One already on its class's last lane stays where it is, and
-waits for the plan to reset.
+waits for the plan to reset. So does a lane eval run (key-value label
+`eval`): running out is part of what the evaluator scores.
 
 Each failed run is handled once; their ids are kept in STATE_DIRECTORY.
 
@@ -81,6 +82,10 @@ def handle(pc, routing, agents, projects, coordinator, run):
     if issue.get("assigneeAgentId") != run["agentId"] or issue.get("status") in ("done", "cancelled"):
         return None, f"{issue.get('identifier')}: already moved on"
     ran_out = f"{writer} ran out of its plan's allowance partway through this issue"
+    if (issue.get("kvLabels") or {}).get("eval"):
+        return {"comment": f"{ran_out}. It's a lane eval run, so it stays on this lane: "
+                           "running out is part of what the evaluator scores."}, \
+            f"{issue.get('identifier')}: an eval run, left on its lane"
     name = (issue.get("kvLabels") or {}).get("class")
     if name not in routing["classes"]:
         why = "no class" if not name else f"the class {name}, which the routing table doesn't have"
