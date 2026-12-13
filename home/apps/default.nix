@@ -20,9 +20,10 @@
     ./zsh.nix
   ];
 
-  home.packages = with pkgs; [
+  # Dev toolchains stay off the servers. They're over 2 GiB with bun and pnpm.
+  home.packages = lib.mkIf (!osConfig.systemProfile.isServer) (with pkgs; [
     cargo
     rustc
     gcc
-  ];
+  ]);
 }

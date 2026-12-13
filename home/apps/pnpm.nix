@@ -1,7 +1,7 @@
-{ pkgs, ... }:
+{ pkgs, lib, osConfig, ... }:
 
 {
-  home.packages = [
+  home.packages = lib.mkIf (!osConfig.systemProfile.isServer) [
     pkgs.pnpm
   ];
 }

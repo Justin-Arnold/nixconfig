@@ -136,8 +136,6 @@ in
   # The repo is public, so the host needs no credentials to fetch it.
   system.autoUpgrade.flake = "github:Justin-Arnold/nixconfig/master#cglt-previews";
 
-  home-manager.users = lib.mkForce { };
-
   ############################################################
   ## Users and secrets (SOPS, host-scoped key)
   ############################################################

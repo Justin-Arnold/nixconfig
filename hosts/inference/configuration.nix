@@ -60,10 +60,6 @@ in
     autoUpgrade.enable = false;
   };
 
-  # No Home Manager user environment: keeps the closure small and the host
-  # independent of user-tool downloads.
-  home-manager.users = lib.mkForce { };
-
   # nixpkgs opens DNS (port 53) on every podman interface by default.
   # Phonon's container is on Podman's default network, which runs no DNS
   # server, so it stays shut and the firewall guard below still holds.

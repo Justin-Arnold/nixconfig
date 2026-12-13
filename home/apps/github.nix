@@ -44,8 +44,11 @@ in
       ghr = "searchGithubRepos";
     };
 
+    # `op plugin init` makes this file, so the servers don't have it.
     initContent = ''
-      source ~/.config/op/plugins.sh
+      if [[ -f ~/.config/op/plugins.sh ]]; then
+        source ~/.config/op/plugins.sh
+      fi
 
       searchGithubRepos() {
         gh repo list --json sshUrl,name | \

@@ -84,10 +84,6 @@ in
     autoUpgrade.enable = false;
   };
 
-  # No Home Manager user environment: keeps the closure small and the host
-  # independent of user-tool downloads.
-  home-manager.users = lib.mkForce { };
-
   # Agent runs and their tool calls are logged at length; keep a month, but
   # never let the journal crowd the disk.
   services.journald.settings.Journal = {

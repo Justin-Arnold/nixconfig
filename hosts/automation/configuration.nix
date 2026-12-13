@@ -59,10 +59,6 @@ in
     autoUpgrade.enable = false;
   };
 
-  # No Home Manager user environment: keeps the closure small and the host
-  # independent of user-tool downloads.
-  home-manager.users = lib.mkForce { };
-
   ############################################################
   ## Users and secrets (SOPS, host-scoped key)
   ############################################################

@@ -70,11 +70,6 @@ in
       autoUpgrade.enable = false;
     };
 
-    # Internet-facing service host: no Home Manager user environment at all
-    # (not even the server terminal setup with its dev toolchains). Keeps the
-    # closure small and deploys independent of user-tool downloads.
-    home-manager.users = lib.mkForce { };
-
     ############################################################
     ## Users and bootstrap secrets (SOPS, host-scoped key)
     ############################################################
