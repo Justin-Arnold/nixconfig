@@ -56,8 +56,12 @@
   boot.loader.timeout = 5;
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
-  # Claude Cowork uses the KVM support from hardware-configuration.nix.
-  boot.kernelModules = [ "vhost_vsock" ];
+  boot.kernelModules = [
+    # Claude Cowork uses the KVM support from hardware-configuration.nix.
+    "vhost_vsock"
+    # Proton uses ntsync for Windows' sync calls when it's loaded.
+    "ntsync"
+  ];
   users.users.${config.systemProfile.username}.extraGroups = [ "kvm" ];
   # Claude probes these paths directly when preparing its QEMU guest.
   systemd.tmpfiles.rules = [
