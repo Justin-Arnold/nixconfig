@@ -27,7 +27,8 @@ let
   # The oneshot services nudged straight. board-bridge runs all the time,
   # so it's nudged through a kick that sends it SIGHUP.
   oneshots = lib.optional config.agents.watch.enable "agent-watch"
-    ++ map (name: "agent-costs-${name}") costAgents;
+    ++ map (name: "agent-costs-${name}") costAgents
+    ++ lib.optional config.agents.laneFallback.enable "lane-fallback";
   bridge = config.agents.boardBridge.enable;
   consumers = oneshots ++ lib.optional bridge "board-bridge";
 
@@ -39,7 +40,7 @@ in
     enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Whether Paperclip's live events nudge agent-watch, board-bridge and agent-costs. Its key on the researcher has to be in SOPS first.";
+      description = "Whether Paperclip's live events nudge agent-watch, board-bridge, agent-costs and lane-fallback. Its key on the researcher has to be in SOPS first.";
     };
 
     cooldownSeconds = lib.mkOption {

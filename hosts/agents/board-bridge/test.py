@@ -4,7 +4,8 @@
 The fake Paperclip keeps what the bridge relies on from 2026.1023.0: the
 company list, agents, open issues and their interactions, pending
 approvals, and the respond, accept, reject, approve and reject calls, and
-it fails any call outside the bridge's ROUTES. The fake Telegram API keeps
+from 2026.1207 the heartbeat runs and an agent's wakeup, and it fails any
+call outside the bridge's ROUTES. The fake Telegram API keeps
 sendMessage, editMessageText, answerCallbackQuery and getUpdates' shape.
 The core sends to every channel that's on. Telegram is the only one now,
 so the core's tests add a second fake channel, "Second", to check that
@@ -15,12 +16,16 @@ like, every kind of answer, toggles, text answers, cards of several
 questions answered with one Submit, answers given in Paperclip, items that
 are cancelled, that only Justin's presses in a DM
 count, that a failed read finishes nothing, that a restart doesn't send
-again, and that no key or token is ever in an error.
+again, and that no key or token is ever in an error. Then that a review
+Paperclip forgot to wake gets its agent woken, once, after a grace period
+and again if Paperclip skips it, and that one with a run going, one its
+agent already ran on, or one waiting on Justin or a person is left alone.
 
 usage: test.py <board-bridge.py>
 """
 import asyncio
 import copy
+import datetime
 import importlib.util
 import json
 import logging
@@ -37,6 +42,8 @@ logging.basicConfig(level=logging.CRITICAL)
 
 COMPANY = "22222222-2222-4222-8222-222222222222"
 RESEARCHER = "33333333-3333-4333-8333-333333333333"
+REVIEWER = "44444444-4444-4444-8444-444444444444"
+CODEX = "55555555-5555-4555-8555-555555555555"
 JUSTIN_TG = 1111
 failures = []
 
@@ -56,6 +63,9 @@ class FakePaperclip:
         self.issues = {}
         self.interactions = {}
         self.approvals = {}
+        self.runs = []
+        self.wakes = []
+        self.wake_answers = []
         self.calls = []
         self.down = False
 
@@ -81,10 +91,18 @@ class FakePaperclip:
         if route == "/api/companies":
             return [{"id": uid(99), "issuePrefix": "OTHER"}, {"id": COMPANY, "issuePrefix": "LAB"}]
         if route == f"/api/companies/{COMPANY}/agents":
-            return [{"id": RESEARCHER, "name": "Researcher"}]
+            return [{"id": RESEARCHER, "name": "Researcher"}, {"id": REVIEWER, "name": "Reviewer"}, {"id": CODEX, "name": "Codex"}]
+        if route == f"/api/companies/{COMPANY}/heartbeat-runs":
+            return list(self.runs)
+        if parts[:2] == ["api", "agents"] and parts[3:] == ["wakeup"]:
+            self.wakes.append((parts[2], body))
+            return self.wake_answers.pop(0) if self.wake_answers else {"id": "w", "status": "queued"}
         if route == f"/api/companies/{COMPANY}/issues":
             statuses = dict(p.split("=") for p in query.split("&"))["status"].split(",")
-            return [i for i in self.issues.values() if i["status"] in statuses]
+            # As Paperclip's list does: no execution state, which only the issue itself has.
+            return [{**i, "executionState": None} for i in self.issues.values() if i["status"] in statuses]
+        if parts[:2] == ["api", "issues"] and len(parts) == 3:
+            return copy.deepcopy(self.issues[parts[2]])
         if route == f"/api/companies/{COMPANY}/approvals":
             assert query == "status=pending", query
             return [a for a in self.approvals.values() if a["status"] == "pending"]
@@ -576,9 +594,87 @@ async def nudge_tests(tmp):
     task.cancel()
 
 
+def stalled_review(pc, n, participant=REVIEWER, active=None, stage="review", by_user=False, version=4,
+                   writer_ran="2026-12-13T07:56:56Z"):
+    issue = pc.issue(n, status="in_review")
+    pc.issues[issue].update(statusVersion=version, activeRun=active, executionState={
+        "status": "pending", "currentStageId": f"s{n}", "currentStageType": stage,
+        "currentParticipant": {"type": "user", "userId": "u1", "agentId": None} if by_user
+        else {"type": "agent", "agentId": participant, "userId": None},
+        "returnAssignee": {"type": "agent", "agentId": CODEX, "userId": None}})
+    pc.runs.append({"id": f"w{n}", "agentId": CODEX, "issueId": issue, "createdAt": writer_ran})
+    return issue
+
+
+async def review_tests(tmp):
+    pc = FakePaperclip()
+    stranded = stalled_review(pc, 20)
+    stalled_review(pc, 21, active={"id": "r", "status": "running"})
+    reviewed = stalled_review(pc, 22)
+    pc.runs.append({"id": "rv22", "agentId": REVIEWER, "issueId": reviewed, "createdAt": "2026-12-13T07:58:00Z"})
+    asked = stalled_review(pc, 23)
+    pc.ask(30, asked, "ask_user_questions", question())
+    stalled_review(pc, 24, by_user=True)
+    approval = stalled_review(pc, 25, stage="approval")
+    # Paperclip skips the first wake: the writer's lease is still held.
+    pc.wake_answers = [{"status": "skipped", "reason": "execution_reconciliation_required", "message": "lease held"}]
+
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB", grace=0, rewake=0)
+    await bridge.pass_once()
+    woken = {body["payload"]["issueId"]: (agent, body) for agent, body in pc.wakes}
+    check("a review Paperclip forgot wakes its agent, with the stage's reason",
+          set(woken) == {stranded, approval} and woken[stranded][0] == REVIEWER
+          and woken[stranded][1] == {"source": "assignment", "triggerDetail": "system",
+                                     "reason": "execution_review_requested",
+                                     "payload": {"issueId": stranded, "mutation": "update"}}
+          and woken[approval][1]["reason"] == "execution_approval_requested")
+    check("  ...but not one with a run going, one its agent already ran on, one waiting on Justin, "
+          "or one waiting on a person", len(pc.wakes) == 2)
+    check("  ...and a wake that works isn't a problem", not bridge.errors)
+
+    await bridge.pass_once()
+    check("a wake Paperclip skipped is tried again", [b["payload"]["issueId"] for _, b in pc.wakes[2:]] == [stranded])
+    await bridge.pass_once()
+    check("each stage is woken once", len(pc.wakes) == 3)
+    status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
+    check("status.json lists what it woke", {(w["issue"], w["tries"]) for w in status["woken"]} == {("LAB-20", 2), ("LAB-25", 1)})
+
+    again = bb.Bridge(pc, tmp, "https://paperclip.example/LAB", grace=0, rewake=0)
+    await again.pass_once()
+    check("a restart doesn't wake again", len(pc.wakes) == 3)
+
+    pc.issues[stranded]["statusVersion"] = 6
+    pc.runs.append({"id": "w20b", "agentId": CODEX, "issueId": stranded, "createdAt": "2026-12-13T08:30:00Z"})
+    await again.pass_once()
+    check("a new round of review is woken again", [b["payload"]["issueId"] for _, b in pc.wakes[3:]] == [stranded])
+
+    pc.issues[approval]["status"] = "done"
+    await again.pass_once()
+    check("an issue that leaves review is forgotten",
+          not any(k.startswith(approval) for k in json.loads((pathlib.Path(tmp) / "state.json").read_text())["reviews"]))
+
+
+async def grace_tests(tmp):
+    pc = FakePaperclip()
+    stalled_review(pc, 40)
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB", grace=90, rewake=120)
+    await bridge.pass_once()
+    seen = next(iter(bridge.state["reviews"].values()))["seen"]
+    check("a review is given time for Paperclip's own wake", pc.wakes == [])
+    check("  ...and the bridge reads again when that's up", bridge.due == bb.when(seen) + datetime.timedelta(seconds=90))
+    for entry in bridge.state["reviews"].values():
+        entry["seen"] = "2026-12-13T07:00:00Z"
+    await bridge.pass_once()
+    check("  ...and woken once that's gone by", len(pc.wakes) == 1 and bridge.due is None)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         run(core_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(review_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(grace_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(form_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:

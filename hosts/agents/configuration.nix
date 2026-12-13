@@ -47,6 +47,7 @@ in
       ./searxng.nix
       ./board-bridge.nix
       ./paperclip-events.nix
+      ./lane-fallback.nix
       ./notes.nix
       ./lists-gateway.nix
       ./recipe-print.nix
@@ -150,6 +151,10 @@ in
   # within seconds of a change, instead of on their timers
   # (./paperclip-events.nix). Its key on the researcher is in SOPS.
   agents.events.enable = true;
+
+  # Moves an issue to its next lane when Claude Code or Codex runs out of its
+  # plan partway (./lane-fallback.nix), with the coordinator's key.
+  agents.laneFallback.enable = true;
 
   # The board's questions and approvals as Telegram DMs (./board-bridge.nix).
   # Its board key and bot token are in SOPS. The user ID isn't secret: only

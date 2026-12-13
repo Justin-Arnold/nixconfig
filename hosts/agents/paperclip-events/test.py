@@ -73,11 +73,14 @@ def test_targets():
     check(t(activity("issue.created"), agents) == {"agent-watch"}, "so does a new issue")
     check(t(activity("issue.comment_added"), agents) == set(), "a comment nudges nobody")
     check(t(activity("routine.run_triggered"), agents) == set(), "nor does a routine run")
-    check(t(run_status(INFRA, True), agents) == {"agent-watch", "agent-costs-infra"},
-          "infra's finished run nudges agent-watch and agent-costs-infra")
+    check(t(run_status(INFRA, True), agents) == {"agent-watch", "board-bridge", "agent-costs-infra"},
+          "infra's finished run nudges agent-watch, board-bridge and agent-costs-infra")
     check(t(run_status(INFRA, False), agents) == set(), "a run that's still going nudges nobody")
-    check(t(run_status(OTHER, True), agents) == {"agent-watch"},
-          "a finished run of an agent without agent-costs nudges agent-watch alone")
+    failed = run_status(OTHER, True)
+    failed["payload"]["status"] = "failed"
+    check(t(failed, agents) == {"agent-watch", "board-bridge", "lane-fallback"}, "a failed run nudges lane-fallback too")
+    check(t(run_status(OTHER, True), agents) == {"agent-watch", "board-bridge"},
+          "a finished run of an agent without agent-costs nudges agent-watch and board-bridge")
     check(t({"type": "agent.status", "payload": {"agentId": INFRA, "status": "error"}}, agents) == {"agent-watch"},
           "an agent's status nudges agent-watch")
     check(t({"type": "heartbeat.run.log", "payload": {"runId": "r1"}}, agents) == set(), "a run's log nudges nobody")
@@ -177,17 +180,22 @@ async def test_relay():
         clear(events)
         await socket.send_str("not json")
         await socket.send_str(json.dumps(activity("issue.comment_added")))
+        await socket.send_str(json.dumps(activity("issue.created")))
+        await until(lambda: pending(events, "agent-watch"), "a new issue nudges agent-watch")
+        check(not pending(events, "board-bridge") and not pending(events, "agent-costs-infra"),
+              "what isn't JSON and a comment nudge nobody")
+
+        clear(events)
         await socket.send_str(json.dumps(run_status(INFRA, True)))
         await until(lambda: pending(events, "agent-costs-infra"), "infra's finished run nudges agent-costs-infra")
-        check(pending(events, "agent-watch"), "and agent-watch")
-        check(not pending(events, "board-bridge") and not pending(events, "agent-costs-researcher"),
-              "what isn't JSON and a comment nudge nobody")
+        check(pending(events, "agent-watch") and pending(events, "board-bridge"), "and agent-watch and board-bridge")
+        check(not pending(events, "agent-costs-researcher"), "and not another agent's costs")
 
         relay.save_status()
         text = (state / "status.json").read_text()
         check(KEY not in text, "status.json never holds the key")
         status = json.loads(text)
-        check(status["nudges"]["agent-watch"] == 3 and status["nudges"]["board-bridge"] == 2,
+        check(status["nudges"]["agent-watch"] == 4 and status["nudges"]["board-bridge"] == 3,
               "status.json counts each consumer's nudges")
 
         clear(events)

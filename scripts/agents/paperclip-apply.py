@@ -11,6 +11,14 @@ what the spec names:
   missing one is made with the private key read from the SOPS file and path
   the spec names, which Paperclip keeps as a secret of its own; the key is
   never printed, and an existing environment's key is left alone.
+- repos, picked by the spec's rule (an owner, public or private, archived
+  and forks skipped, a list to leave out), read from GitHub as Justin (gh's
+  sign-in, or GH_TOKEN). For each: GitHub's rulesets that keep the agents'
+  account to agent/** branches, put back if they drift, then that account as
+  a collaborator, its invitation accepted with its own token from SOPS. The
+  rulesets go on before the account, so it never has a repo without them.
+  Paperclip gets that token once, as the company secret it clones private
+  repos with, and a project for each repo from the rule's template.
 - projects, matched by name: description, status and workspace policy. A
   missing one is made with its repo workspace; a workspace that differs is
   only reported.
@@ -39,7 +47,7 @@ what the spec names:
   watchOpen also gets its routine's open-issues query written beside them,
   at <secretsTo>/open/url, for n8n to wait on before it fires again.
 - never deletes anything, and reads or writes no secret except a webhook
-  trigger's and a new environment's key, as above. An agent's API key is
+  trigger's, a new environment's key and the repos' GitHub token, as above. An agent's API key is
   only checked to come from a company secret.
 
 It's a dry run unless you pass --apply. It acts as the board. With
@@ -77,6 +85,7 @@ REQUIRED = [
     ("get", "/api/companies/{companyId}/labels"),
     ("post", "/api/companies/{companyId}/labels"),
     ("get", "/api/companies/{companyId}/secrets"),
+    ("post", "/api/companies/{companyId}/secrets"),
     ("get", "/api/companies/{companyId}/agents"),
     ("post", "/api/companies/{companyId}/agent-hires"),
     ("patch", "/api/agents/{id}"),
@@ -545,6 +554,208 @@ def apply_routines(pc, cid, spec, spec_dir, agents, write):
     return changes
 
 
+class GitHub:
+    """GitHub's REST API with one account's token. GITHUB_API_URL points it elsewhere, for the tests."""
+
+    def __init__(self, token):
+        self.base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        self.token = token
+
+    def call(self, method, path, body=None, missing_ok=False):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method.upper())
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Accept", "application/vnd.github+json")
+        req.add_header("X-GitHub-Api-Version", "2022-11-28")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as err:
+            if missing_ok and err.code == 404:
+                return None
+            detail = err.read().decode(errors="replace")[:300]
+            sys.exit(f"GitHub {method.upper()} {path.split('?')[0]} failed: HTTP {err.code} {detail}")
+        except urllib.error.URLError as err:
+            sys.exit(f"cannot reach {self.base}: {err.reason}")
+        return json.loads(raw) if raw else {}
+
+    def pages(self, path):
+        out, page = [], 1
+        while True:
+            batch = self.call("get", f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+            out += batch
+            if len(batch) < 100:
+                return out
+            page += 1
+
+
+def justin_github():
+    """GitHub as Justin: GH_TOKEN if it's set, or gh's own sign-in. The token is never printed."""
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        if done.returncode != 0 or not done.stdout.strip():
+            sys.exit(f"the spec's repos need GitHub: sign in with `gh auth login` ({done.stderr.strip()[:200]})")
+        token = done.stdout.strip()
+    return GitHub(token)
+
+
+def check_repos(spec, spec_dir):
+    """Refuse a repo rule that would give the agents' account more than agent/** branches."""
+    rule = spec.get("repos")
+    if not rule:
+        return
+    for key in ("owner", "visibility", "project", "github", "paperclipSecret"):
+        if key not in rule:
+            sys.exit(f"repos doesn't say {key}")
+    if not set(rule["visibility"]) <= {"public", "private"}:
+        sys.exit("repos.visibility takes public and private")
+    access = rule["github"]
+    # The rulesets are files of their own, which the smoke test also holds agent-scratch to.
+    try:
+        access["rulesets"] = [json.loads((spec_dir / name).read_text()) for name in access.get("rulesetFiles", [])]
+    except (OSError, ValueError) as err:
+        sys.exit(f"repos.github.rulesetFiles: {err}")
+    if access.get("permission") != "push":
+        sys.exit("repos.github.permission has to be push: more would let the account change the repo's settings and rules")
+    for item, where in ((access.get("token") or {}, "repos.github.token"), (rule["paperclipSecret"], "repos.paperclipSecret")):
+        if not (item.get("sopsFile") and item.get("path")):
+            sys.exit(f"{where} needs sopsFile and path")
+        if not (spec_dir / item["sopsFile"]).is_file():
+            sys.exit(f"{where}: {item['sopsFile']} doesn't exist")
+    rulesets = {r.get("target"): r for r in access.get("rulesets", []) if r.get("enforcement") == "active"}
+    branch, tag = rulesets.get("branch"), rulesets.get("tag")
+    every = {"creation", "update", "deletion"}
+    guarded = branch and tag and every | {"non_fast_forward"} <= {r["type"] for r in branch["rules"]} \
+        and every <= {r["type"] for r in tag["rules"]} \
+        and all(r["conditions"]["ref_name"]["include"] == ["~ALL"] for r in (branch, tag)) \
+        and all(x.startswith("refs/heads/agent/") for x in branch["conditions"]["ref_name"]["exclude"]) \
+        and tag["conditions"]["ref_name"]["exclude"] == [] \
+        and all(a.get("actor_type") == "RepositoryRole" and a.get("actor_id") == 5
+                for r in (branch, tag) for a in r.get("bypass_actors", []))
+    if not guarded:
+        sys.exit("repos.github.rulesets must keep the account to agent/** branches: an active branch ruleset on "
+                 "~ALL that excludes only refs/heads/agent/... and stops creation, update, deletion and force "
+                 "pushes, an active tag ruleset that stops all three on every tag, and no bypass but admins")
+
+
+def repos_of(spec, gh):
+    """The repos the rule picks, sorted by name, each with the branch its agents work from."""
+    rule = spec.get("repos")
+    if not rule:
+        return []
+    owner = rule["owner"]
+    owned = [r for r in gh.pages("/user/repos?affiliation=owner&visibility=all")
+             if r["owner"]["login"] == owner]
+    names = {r["name"] for r in owned}
+    for name in sorted((set(rule.get("exclude", [])) | set(rule.get("baseRefs", {}))) - names):
+        print(f"  ! repos: {name} isn't one of {owner}'s repos")
+    picked = []
+    for repo in sorted(owned, key=lambda r: r["name"]):
+        if (rule.get("skipArchived", True) and repo["archived"]) or (rule.get("skipForks", True) and repo["fork"]) \
+                or repo["name"] in rule.get("exclude", []) \
+                or ("private" if repo["private"] else "public") not in rule["visibility"]:
+            continue
+        picked.append({**repo, "baseRef": rule.get("baseRefs", {}).get(repo["name"]) or repo["default_branch"]})
+    return picked
+
+
+def repo_project(rule, repo):
+    """A repo's Paperclip project, from the rule's template."""
+    template = rule["project"]
+    fill = lambda text: text.replace("{repo}", repo["name"]).replace("{baseRef}", repo["baseRef"])
+    about = (repo.get("description") or "").strip()
+    description = fill(template["description"])
+    return {"name": repo["name"],
+            "description": f"{about}\n\n{description}" if about else description,
+            "status": template["status"],
+            "workspace": {"name": repo["name"], "sourceType": "git_repo", "repoUrl": repo["html_url"],
+                          "defaultRef": repo["baseRef"]},
+            "executionWorkspacePolicy": json.loads(fill(json.dumps(template["executionWorkspacePolicy"])))}
+
+
+def ruleset_differs(want, have):
+    """Whether a ruleset on GitHub isn't the spec's: GitHub adds ids and links, and leaves out parameters that are
+    false or empty, its defaults."""
+    given = lambda r: {k: v for k, v in (r.get("parameters") or {}).items() if v not in (False, None, [], {})} or None
+    rules = lambda rs: sorted(json.dumps({"type": r["type"], "parameters": given(r)}, sort_keys=True) for r in rs or [])
+    return bool(differs({k: v for k, v in want.items() if k != "rules"}, have)) or rules(want["rules"]) != rules(have.get("rules"))
+
+
+# What GitHub calls each collaborator permission when it reports it.
+ROLE_NAMES = {"pull": "read", "triage": "triage", "push": "write", "maintain": "maintain", "admin": "admin"}
+
+
+def apply_github(gh, agent_gh, rule, repos, write):
+    """Each repo's rulesets, then the agents' account on it, then its invitations accepted as that account."""
+    access = rule["github"]
+    login, permission = access["collaborator"], access["permission"]
+    changes = 0
+    invited = set()
+    for repo in repos:
+        full = repo["full_name"]
+        notes = []
+        # Rules first, so the account never holds push access to a repo without them.
+        have = {r["name"]: r for r in gh.pages(f"/repos/{full}/rulesets")}
+        for ruleset in access["rulesets"]:
+            current = have.get(ruleset["name"])
+            if current is None:
+                notes.append(f"ruleset {ruleset['name']} added")
+                if write:
+                    gh.call("post", f"/repos/{full}/rulesets", ruleset)
+            elif ruleset_differs(ruleset, gh.call("get", f"/repos/{full}/rulesets/{current['id']}")):
+                notes.append(f"ruleset {ruleset['name']} put back")
+                if write:
+                    gh.call("put", f"/repos/{full}/rulesets/{current['id']}", ruleset)
+        if gh.call("get", f"/repos/{full}/collaborators/{login}", missing_ok=True) is None:
+            if not any(i["invitee"]["login"] == login for i in gh.pages(f"/repos/{full}/invitations")):
+                notes.append(f"{login} invited ({permission}), and accepts")
+                invited.add(full)
+                if write:
+                    gh.call("put", f"/repos/{full}/collaborators/{login}", {"permission": permission})
+        else:
+            role = gh.call("get", f"/repos/{full}/collaborators/{login}/permission").get("role_name")
+            if role != ROLE_NAMES[permission]:
+                notes.append(f"{login} {role} -> {ROLE_NAMES[permission]}")
+                if write:
+                    gh.call("put", f"/repos/{full}/collaborators/{login}", {"permission": permission})
+        if notes:
+            changes += 1
+            print(f"  ~ github {full}: " + ", ".join(notes))
+        else:
+            print(f"  = github {full}")
+    # The invitations made above, and any still waiting, accepted as the agents' account.
+    ours = {repo["full_name"] for repo in repos}
+    # GitHub lists 30 to a page unless asked, so every list here is paged.
+    for invite in agent_gh.pages("/user/repository_invitations"):
+        full = invite["repository"]["full_name"]
+        if full not in ours:
+            continue
+        if write:
+            agent_gh.call("patch", f"/user/repository_invitations/{invite['id']}")
+        if full in invited:
+            continue  # counted with its repo above
+        changes += 1
+        print(f"  ~ github {full}: {login} {'accepted' if write else 'accepts'} its waiting invitation")
+    return changes
+
+
+def apply_company_secret(pc, cid, item, have, spec_dir, write):
+    """A company secret made from SOPS when it's missing. Paperclip never shows a value, so one that exists is left alone."""
+    name = item["name"]
+    if name in have:
+        print(f"  = secret {name}")
+        return 0
+    value = sops_read((spec_dir / item["sopsFile"]).resolve(), item["path"]).strip()
+    print(f"  + secret {name} (from {item['path']})")
+    if write:
+        pc.call("post", f"/api/companies/{cid}/secrets",
+                {"name": name, "value": value, "description": item.get("description")})
+    return 1
+
+
 def apply_instance(pc, spec, write):
     """The instance's experimental settings the spec names. Paperclip applies these to every company."""
     want = (spec.get("instance") or {}).get("experimental") or {}
@@ -607,11 +818,11 @@ def apply_environments(pc, cid, spec, spec_dir, write):
     return changes, ids
 
 
-def apply_projects(pc, cid, spec, write):
+def apply_projects(pc, cid, projects, write):
     """Projects, matched by name: their settings, and a workspace on the spec's repo."""
     changes = 0
     have = {project["name"]: project for project in pc.call("get", f"/api/companies/{cid}/projects")}
-    for project in spec.get("projects", []):
+    for project in projects:
         name = project["name"]
         current = have.get(name)
         workspace = project.get("workspace")
@@ -650,7 +861,7 @@ def apply_projects(pc, cid, spec, write):
             pc.call("patch", f"/api/projects/{current['id']}", patch)
         if write and add_workspace:
             pc.call("post", f"/api/projects/{current['id']}/workspaces", {**workspace, "isPrimary": not current.get("workspaces")})
-    for name in sorted(set(have) - {project["name"] for project in spec.get("projects", [])}):
+    for name in sorted(set(have) - {project["name"] for project in projects}):
         print(f"  ? project {name} exists only in Paperclip (left alone)")
     return changes
 
@@ -671,7 +882,7 @@ def apply_instructions(pc, agent_id, name, text, write):
     return True
 
 
-def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
+def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent, github=None):
     changes = 0
 
     # Company: only the settings the spec lists.
@@ -710,7 +921,25 @@ def apply(pc, spec, write, spec_dir=DEFAULT_SPEC.parent):
     changes += apply_instance(pc, spec, write)
     made, environment_ids = apply_environments(pc, cid, spec, spec_dir, write)
     changes += made
-    changes += apply_projects(pc, cid, spec, write)
+
+    # Repos: Paperclip's clone token, then GitHub access, so a project's first
+    # clone of a private repo works, then a project for each.
+    projects = list(spec.get("projects", []))
+    rule = spec.get("repos")
+    if rule:
+        gh = github or justin_github()
+        token = rule["github"]["token"]
+        agent_gh = GitHub(sops_read((spec_dir / token["sopsFile"]).resolve(), token["path"]).strip())
+        repos = repos_of(spec, gh)
+        print(f"  repos: {len(repos)} of {rule['owner']}'s ({', '.join(rule['visibility'])})")
+        have = {s["name"] for s in pc.call("get", f"/api/companies/{cid}/secrets")}
+        changes += apply_company_secret(pc, cid, rule["paperclipSecret"], have, spec_dir, write)
+        changes += apply_github(gh, agent_gh, rule, repos, write)
+        projects += [repo_project(rule, repo) for repo in repos]
+        names = [project["name"] for project in projects]
+        if len(names) != len(set(names)):
+            sys.exit("a project in the spec has the same name as one of the repos")
+    changes += apply_projects(pc, cid, projects, write)
 
     # Agents, in spec order so a manager exists before the agents reporting to it.
     secrets = pc.call("get", f"/api/companies/{cid}/secrets")
@@ -888,6 +1117,7 @@ def main():
     spec = json.loads(spec_path.read_text())
     check_routines(spec, spec_path.parent)
     check_harness(spec, spec_path.parent)
+    check_repos(spec, spec_path.parent)
     pc = Paperclip(args.url)
 
     documented = pc.call("get", "/api/openapi.json").get("paths", {})

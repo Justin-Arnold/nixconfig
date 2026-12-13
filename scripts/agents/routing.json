@@ -1,0 +1,62 @@
+{
+  "about": "Which agent takes each kind of issue, and at what effort. The coordinator gives an issue one class, labels it with the class, and assigns it to the class's first lane; lane-fallback moves it down the lanes when an agent's plan runs out. Effort is all an issue may change: the model stays the agent's. hosts/agents/routing.nix checks this file and renders it into the coordinator's soul; xhigh is the most any lane gets.",
+  "classes": {
+    "code-small": {
+      "when": "A small, clear code change, in one place or a few.",
+      "lanes": [
+        { "agent": "Codex", "effort": "medium" },
+        { "agent": "Claude Code", "effort": "medium" }
+      ]
+    },
+    "code-large": {
+      "when": "Code changes across many files, a new feature, or a long piece of work.",
+      "lanes": [
+        { "agent": "Codex", "effort": "high" },
+        { "agent": "Claude Code", "effort": "high" }
+      ]
+    },
+    "hard-bug": {
+      "when": "A bug an agent already failed to fix, or one that needs deep debugging.",
+      "lanes": [
+        { "agent": "Codex", "effort": "xhigh" },
+        { "agent": "Claude Code", "effort": "xhigh" }
+      ]
+    },
+    "ui": {
+      "when": "Frontends, layouts and screenshots, and the desktop's theming.",
+      "lanes": [
+        { "agent": "Codex", "effort": "medium" },
+        { "agent": "Claude Code", "effort": "medium" }
+      ]
+    },
+    "nix-infra": {
+      "when": "The lab itself: nixconfig's hosts, roles and scripts.",
+      "repo": "nixconfig",
+      "lanes": [
+        { "agent": "Infra" },
+        { "agent": "Codex", "effort": "high" },
+        { "agent": "Claude Code", "effort": "high" }
+      ]
+    },
+    "big-read": {
+      "when": "Reading a whole repo or long logs to answer a question, changing nothing.",
+      "review": false,
+      "lanes": [
+        { "agent": "Codex", "effort": "medium" },
+        { "agent": "Claude Code", "effort": "medium" }
+      ]
+    },
+    "research": {
+      "when": "Questions, comparisons and finding things out, with no code.",
+      "review": false,
+      "lanes": [
+        { "agent": "Researcher" }
+      ]
+    }
+  },
+  "reviewers": {
+    "OpenAI": "Reviewer",
+    "Anthropic": "Codex",
+    "xAI": "Reviewer"
+  }
+}

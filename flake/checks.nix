@@ -49,6 +49,7 @@ lib.genAttrs systems (system:
     lab-health = import ../hosts/agents/lab-health/check.nix { inherit pkgs; };
     board-bridge = import ../hosts/agents/board-bridge/check.nix { inherit pkgs; };
     paperclip-events = import ../hosts/agents/paperclip-events/check.nix { inherit pkgs; };
+    lane-fallback = import ../hosts/agents/lane-fallback/check.nix { inherit pkgs; };
     notes = import ../hosts/agents/notes/check.nix { inherit pkgs; };
     lists-gateway = import ../hosts/agents/lists-gateway/check.nix { inherit pkgs; };
     recipe-print = import ../hosts/agents/recipe-print/check.nix { inherit pkgs; };

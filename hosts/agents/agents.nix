@@ -73,9 +73,18 @@ let
   # Every agent's soul ends with the same section on asking Justin, so a
   # question reaches his phone and his answer wakes the agent; with the
   # vault on, a section on the vault comes before it.
-  soulOf = name: builtins.readFile ./souls/${name}.md
+  soulWith = name: extra: builtins.readFile ./souls/${name}.md + extra
     + lib.optionalString notes (builtins.readFile ./souls/vault.md)
     + builtins.readFile ./souls/asking-justin.md;
+  soulOf = name: soulWith name "";
+
+  # Who takes which issue, from scripts/agents/routing.json (./routing.nix).
+  routing = import ./routing.nix {
+    inherit lib familyOf allowedEfforts;
+    spec = lib.importJSON ../../scripts/agents/paperclip-spec.json;
+    table = lib.importJSON ../../scripts/agents/routing.json;
+    hermes = agents;
+  };
 
   # workbench, where the engineer's, reviewer's and infra's terminal and file
   # tools act. Its address and host key are in its facts; with the key, each
@@ -206,7 +215,7 @@ in
         model = lanes.best;
         fallbacks = [ lanes.previous lanes.grok lanes.opus ];
         settings.agent.reasoning_effort = "medium";
-        soul = soulOf "coordinator";
+        soul = soulWith "coordinator" routing.section;
         secrets = paperclipKey "coordinator";
         observe.enable = observing;
         github.enable = withGithubToken;
@@ -319,7 +328,12 @@ in
 
   # The reviewer's verdict only means something if it can't change what it
   # reviews.
+  agents.laneFallback.routing = routing.resolved;
+
   assertions = [ {
+    assertion = routing.errors == [ ];
+    message = "scripts/agents/routing.json: ${lib.concatStringsSep "; " routing.errors}.";
+  } {
     assertion = lib.all (c: lib.elem c agents.reviewer.settings.approvals.deny) [ "git push*" "gh pr create*" "gh pr edit*" ];
     message = "agents: the reviewer must not be able to push or change pull requests (its extraDenyCommands).";
   } {

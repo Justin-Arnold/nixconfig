@@ -33,6 +33,18 @@ last worked, what last went wrong, what's waiting and where it went, and
 how many answers came from each channel, for agent-watch's BridgeStale and
 for comparing the channels. Neither holds a secret.
 
+It also wakes the agent of a review or approval stage that Paperclip
+forgot. When Claude Code, Codex or Grok Build sets its issue done, its run
+still holds its workbench lease, and Paperclip 2026.1207 skips the
+reviewer's wake for that and never tries again. So an issue in review,
+waiting on an agent with nothing running and nothing asked of Justin, whose
+agent hasn't run on it since the writer's last run began, gets its agent
+woken once it's been so for REVIEW_GRACE. If Paperclip skips that wake too,
+it tries again every REWAKE. Each stage is woken once, by the issue's
+status version. paperclip-events nudges the bridge when a run ends, which
+is when a review is left like this, and the bridge reads again when one
+comes due rather than waiting for its next poll.
+
 The board key can do anything the board can, so the code calls only the
 routes in ROUTES and refuses any other.
 
@@ -69,8 +81,15 @@ ROUTES = [
     ("POST", "/api/issues/{id}/interactions/{id}/reject"),
     ("POST", "/api/approvals/{id}/approve"),
     ("POST", "/api/approvals/{id}/reject"),
+    ("GET", "/api/issues/{id}"),
+    ("GET", "/api/companies/{id}/heartbeat-runs"),
+    ("POST", "/api/agents/{id}/wakeup"),
 ]
 _ROUTES = [(method, re.compile(re.escape(path).replace(re.escape("{id}"), ID) + "$")) for method, path in ROUTES]
+# How long a review waits on its agent before the bridge wakes it, and how
+# long between wakes Paperclip skips. Its own wake starts a run in seconds.
+REVIEW_GRACE = 90
+REWAKE = 120
 # Issues where a question can wait. Done and cancelled ones close theirs.
 OPEN_ISSUE = "backlog,todo,in_progress,in_review,blocked"
 APPROVAL_TYPES = {
@@ -587,13 +606,40 @@ def needs_text(action):
     return action.startswith("x")
 
 
+def waits_on_agent(issue):
+    """Whether an issue is in a review or approval stage that waits on an agent, with nothing running on it."""
+    state = issue.get("executionState") or {}
+    participant = state.get("currentParticipant") or {}
+    return (issue.get("status") == "in_review" and state.get("status") == "pending"
+            and participant.get("type") == "agent" and bool(participant.get("agentId")) and not issue.get("activeRun"))
+
+
+def review_key(issue):
+    """One stage of one issue: a new round of review is a new status version."""
+    state = issue["executionState"]
+    return ":".join(str(x) for x in (issue["id"], issue.get("statusVersion"), state.get("currentStageId"),
+                                     state["currentParticipant"]["agentId"]))
+
+
+def when(moment):
+    return datetime.datetime.fromisoformat(moment.replace("Z", "+00:00"))
+
+
 def token_of(key):
     return hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
 class Bridge:
-    def __init__(self, paperclip, state_dir, link=None, prefix="LAB", poll=20, retry=20):
+    def __init__(self, paperclip, state_dir, link=None, prefix="LAB", poll=20, retry=20,
+                 grace=REVIEW_GRACE, rewake=REWAKE):
         self.paperclip = paperclip
+        self.grace = datetime.timedelta(seconds=grace)
+        self.rewake = datetime.timedelta(seconds=rewake)
+        # Issues whose review waits on an agent, from the last read, and when
+        # the next of them is due a wake.
+        self.stalled = []
+        self.due = None
+        self.agents = {}
         self.dir = pathlib.Path(state_dir)
         self.link = link
         self.prefix = prefix
@@ -612,6 +658,7 @@ class Bridge:
             log.warning("state.json can't be read, so what's waiting will be sent again")
             self.state = {}
         self.state.setdefault("items", {})
+        self.state.setdefault("reviews", {})
         try:
             self.status = json.loads((self.dir / "status.json").read_text())
         except (FileNotFoundError, ValueError):
@@ -657,10 +704,17 @@ class Bridge:
                 raise Failure(f"the board key sees no company with the prefix {self.prefix}")
             self.company = company["id"]
         base = f"/api/companies/{self.company}"
-        agents = {a["id"]: a.get("name") for a in call("GET", f"{base}/agents") or []}
+        agents = self.agents = {a["id"]: a.get("name") for a in call("GET", f"{base}/agents") or []}
         items = {}
+        stalled = []
         for issue in call("GET", f"{base}/issues?status={OPEN_ISSUE}&limit=1000") or []:
-            for i in call("GET", f"/api/issues/{issue['id']}/interactions") or []:
+            interactions = call("GET", f"/api/issues/{issue['id']}/interactions") or []
+            if issue.get("status") == "in_review" and not any(i.get("status") == "pending" for i in interactions):
+                # The issue list leaves out the execution state; the issue itself has it.
+                full = call("GET", f"/api/issues/{issue['id']}") or {}
+                if waits_on_agent(full):
+                    stalled.append(full)
+            for i in interactions:
                 if i.get("status") != "pending" or i.get("addresseeAgentId"):
                     continue
                 items[f"i:{i['id']}"] = {
@@ -672,7 +726,60 @@ class Bridge:
             items[f"a:{a['id']}"] = {
                 "type": "approval", "kind": a.get("type"), "id": a["id"], "created": a.get("createdAt") or "",
                 "agent": agents.get(a.get("requestedByAgentId")), "payload": a.get("payload") or {}}
+        self.stalled = stalled
         return items
+
+    def rouse(self):
+        """Wake each stalled review's agent that Paperclip didn't (see the top)."""
+        seen = self.state["reviews"]
+        live = {review_key(issue): issue for issue in self.stalled}
+        for key in [k for k in seen if k not in live]:
+            del seen[key]
+        at = now()
+        due = []
+        for key, issue in live.items():
+            entry = seen.setdefault(key, {"issue": issue.get("identifier"), "seen": iso(at)})
+            if entry.get("woken") or at - when(entry["seen"]) < self.grace:
+                continue
+            if entry.get("tried") and at - when(entry["tried"]) < self.rewake:
+                continue
+            due.append((issue, entry))
+        if due:
+            self.wake_due(due)
+        waiting = [when(e["tried"]) + self.rewake if e.get("tried") else when(e["seen"]) + self.grace
+                   for e in seen.values() if not e.get("woken")]
+        self.due = min(waiting, default=None)
+
+    def wake_due(self, due):
+        at = now()
+        runs = self.paperclip.call("GET", f"/api/companies/{self.company}/heartbeat-runs?limit=200") or []
+        for issue, entry in due:
+            state = issue["executionState"]
+            agent = state["currentParticipant"]["agentId"]
+            name = self.agents.get(agent) or "its agent"
+            on_it = [r for r in runs if r.get("issueId") == issue["id"] and r.get("createdAt")]
+            writer = (state.get("returnAssignee") or {}).get("agentId")
+            began = max((when(r["createdAt"]) for r in on_it if r.get("agentId") == writer),
+                        default=when(entry["seen"]) - datetime.timedelta(seconds=60))
+            if any(r.get("agentId") == agent and when(r["createdAt"]) > began for r in on_it):
+                # Paperclip woke it after all; the stage is its business now.
+                entry["woken"] = "by Paperclip"
+                continue
+            stage = state.get("currentStageType") or "review"
+            entry["tried"] = iso(at)
+            entry["tries"] = entry.get("tries", 0) + 1
+            answer = self.paperclip.call("POST", f"/api/agents/{agent}/wakeup", {
+                "source": "assignment", "triggerDetail": "system",
+                "reason": "execution_approval_requested" if stage == "approval" else "execution_review_requested",
+                "payload": {"issueId": issue["id"], "mutation": "update"}}) or {}
+            if answer.get("status") == "skipped":
+                log.info("Paperclip skipped waking %s for %s's %s again (%s); trying again later", name,
+                         issue.get("identifier"), stage, line(answer.get("message") or answer.get("reason") or "", 200))
+                continue
+            entry["woken"] = iso(at)
+            log.info("woke %s for %s's %s, which Paperclip hadn't", name, issue.get("identifier"), stage)
+            self.status["woken"] = ([{"issue": issue.get("identifier"), "agent": name, "stage": stage,
+                                      "tries": entry["tries"], "at": iso(at)}] + self.status.get("woken", []))[:20]
 
     def current(self, item):
         """What Paperclip says of an item now, or None if it's gone."""
@@ -764,6 +871,10 @@ class Bridge:
                             self.count(entry["done"]["via"])
                         await self.edit_copies(entry)
                     self.finish(key, entry)
+                try:
+                    await asyncio.to_thread(self.rouse)
+                except Failure as err:
+                    self.problem(f"Paperclip: {err}")
                 self.save()
             for channel in self.channels:
                 trouble = channel.trouble()
@@ -795,8 +906,12 @@ class Bridge:
                 ok = False
             # A pass that went wrong tries again after `retry` seconds, since
             # no event may come to say a channel or Paperclip is back.
+            wait = self.poll if ok else min(self.poll, self.retry)
+            if self.due is not None:
+                # A review comes due a wake before the next poll.
+                wait = max(1, min(wait, (self.due - now()).total_seconds() + 1))
             try:
-                await asyncio.wait_for(self.wake.wait(), self.poll if ok else min(self.poll, self.retry))
+                await asyncio.wait_for(self.wake.wait(), wait)
             except asyncio.TimeoutError:
                 pass
 

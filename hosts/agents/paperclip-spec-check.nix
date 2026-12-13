@@ -42,6 +42,8 @@ assert lib.assertMsg (onHost == inSpec)
   "scripts/agents/paperclip-spec.json doesn't match hosts/agents/agents.nix: ${builtins.toJSON { inherit onHost inSpec; }}";
 assert lib.assertMsg (lanes == environments)
   "scripts/agents/paperclip-spec.json's environments don't match workbench's Paperclip users (hosts/workbench/agents.nix, facts.nix): ${builtins.toJSON { inherit lanes environments; }}";
+assert lib.assertMsg (!(spec ? repos) || spec.repos.github.collaborator == (workbench.workbench.github.login or null))
+  "scripts/agents/paperclip-spec.json: repos.github.collaborator is ${spec.repos.github.collaborator or "unset"}, but workbench's agents push as ${workbench.workbench.github.login or "nobody"} (hosts/workbench/agents.nix)";
 assert lib.assertMsg (codexHomes == wantCodexHomes)
   "scripts/agents/paperclip-spec.json: the Codex agent's adapterConfig.env.CODEX_HOME is ${builtins.toJSON codexHomes}, workbench links ${builtins.toJSON wantCodexHomes} to its login";
 assert lib.assertMsg (badRoutines == [ ])

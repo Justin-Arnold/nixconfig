@@ -72,29 +72,50 @@
       }
     }
   ],
-  "projects": [
-    {
-      "name": "nixconfig",
-      "description": "Justin's NixOS flake. Each issue gets its own worktree on a branch agent/paperclip/<issue>-<slug>, which the agent pushes and opens a pull request from.",
+  "repos": {
+    "owner": "Justin-Arnold",
+    "visibility": [
+      "public",
+      "private"
+    ],
+    "skipArchived": true,
+    "skipForks": true,
+    "exclude": [],
+    "baseRefs": {
+      "phyle": "dev"
+    },
+    "project": {
+      "description": "Each issue gets its own worktree on a branch agent/paperclip/<issue>-<slug>, from {baseRef}, which the agent pushes and opens a pull request from.",
       "status": "in_progress",
-      "workspace": {
-        "name": "nixconfig",
-        "sourceType": "git_repo",
-        "repoUrl": "https://github.com/Justin-Arnold/nixconfig",
-        "defaultRef": "master"
-      },
       "executionWorkspacePolicy": {
         "enabled": true,
         "defaultMode": "isolated_workspace",
         "allowIssueOverride": false,
         "workspaceStrategy": {
           "type": "git_worktree",
-          "baseRef": "master",
+          "baseRef": "{baseRef}",
           "branchTemplate": "agent/paperclip/{{issue.identifier}}-{{slug}}"
         }
       }
+    },
+    "github": {
+      "collaborator": "flickering-text-387",
+      "permission": "push",
+      "token": {
+        "sopsFile": "../../secrets/hosts/workbench.yaml",
+        "path": "github/token"
+      },
+      "rulesetFiles": [
+        "../workbench/github-rulesets/branches.json",
+        "../workbench/github-rulesets/tags.json"
+      ]
+    },
+    "paperclipSecret": {
+      "name": "GITHUB_TOKEN",
+      "sopsFile": "../../secrets/hosts/workbench.yaml",
+      "path": "github/token"
     }
-  ],
+  },
   "agents": [
     {
       "name": "Coordinator",

@@ -276,6 +276,7 @@ class Fake:
         self.challenges = {}
         self.hook_secrets = {}
         self.made = 0
+        self.secret_values = {}
         self.lock = threading.Lock()
 
     def material(self, trigger):
@@ -335,7 +336,13 @@ class Fake:
                 self.state["labels"].append(label)
                 return 201, label
             return 200, self.state["labels"]
-        if method == "GET" and path == f"/api/companies/{CID}/secrets":
+        if path == f"/api/companies/{CID}/secrets":
+            if method == "POST":
+                assert body.get("value"), body
+                secret = {"id": f"s{len(self.state['secrets']) + 1}", "name": body["name"]}
+                self.secret_values[body["name"]] = body["value"]
+                self.state["secrets"].append(secret)
+                return 201, secret
             return 200, self.state["secrets"]
         if method == "GET" and path == f"/api/companies/{CID}/agents":
             return 200, [self.redact(a) for a in self.state["agents"]]
@@ -490,6 +497,10 @@ def serve(fake):
                     status, out = fake.handle(self.command, url.path, urllib.parse.parse_qs(url.query), body, auth)
                 except AssertionError as err:
                     status, out = 500, {"error": f"fake refused: {err}"}
+            if status == 204:
+                self.send_response(204)
+                self.end_headers()
+                return
             data = json.dumps(out).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -543,9 +554,11 @@ def sops_values():
     return json.loads(SOPS_VALUES.read_text())
 
 
-def run(url, spec_path, *extra, ok=True):
-    env = {k: v for k, v in os.environ.items() if k != "PAPERCLIP_BOARD_KEY"}
+def run(url, spec_path, *extra, ok=True, github=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("PAPERCLIP_BOARD_KEY", "GH_TOKEN", "GITHUB_API_URL")}
     env["PATH"] = f"{TMP / 'bin'}:{env.get('PATH', '')}"
+    if github:
+        env.update(GITHUB_API_URL=github, GH_TOKEN=JUSTIN_TOKEN)
     proc = subprocess.run([sys.executable, "-I", SCRIPT, "--url", url, "--spec", spec_path, *extra],
                           capture_output=True, text=True, env=env, timeout=60)
     print(proc.stdout + proc.stderr)
@@ -780,6 +793,204 @@ refused("a key in an environment's config",
         lambda s: s["environments"][0]["config"].update(privateKey="x"), "not in config")
 refused("an environment that copies logins in", lambda s: s["environments"][0]["config"].update(useHostAuth=False),
         "useHostAuth has to be true")
+
+print("== repos by rule")
+JUSTIN_TOKEN, AGENT_TOKEN, AGENT = "gh-justin", "gh-agent", "flickering-text-387"
+OWNER = "Justin-Arnold"
+GUARDS = [
+    {"name": "Only agent branches for collaborators", "target": "branch", "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["~ALL"], "exclude": ["refs/heads/agent/**/*"]}},
+     "rules": [{"type": "creation"}, {"type": "update", "parameters": {"update_allows_fetch_and_merge": False}},
+               {"type": "deletion"}, {"type": "non_fast_forward"}],
+     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]},
+    {"name": "No tags from collaborators", "target": "tag", "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
+     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]},
+]
+
+
+def gh_repo(name, private=False, archived=False, fork=False, branch="main", owner=OWNER, about=None):
+    return {"name": name, "full_name": f"{owner}/{name}", "owner": {"login": owner}, "private": private,
+            "archived": archived, "fork": fork, "default_branch": branch, "description": about,
+            "html_url": f"https://github.com/{owner}/{name}"}
+
+
+def paged(items, query):
+    """A list as GitHub pages it, but one to a page unless per_page says otherwise, so an unpaged read misses some."""
+    size = int(query.get("per_page", ["1"])[0])
+    page = int(query.get("page", ["1"])[0])
+    return items[(page - 1) * size:page * size]
+
+
+class FakeGitHub:
+    """GitHub as the applier uses it: Justin's token for everything but the agents' own invitations."""
+
+    def __init__(self):
+        self.repos = [gh_repo("lab", branch="master", about="The lab."), gh_repo("phyle"),
+                      gh_repo("secret-thing", private=True), gh_repo("old", archived=True),
+                      gh_repo("forked", fork=True), gh_repo("skipme"), gh_repo("theirs", owner="someone")]
+        self.rulesets = {"Justin-Arnold/lab": [dict(g, id=i + 1) for i, g in enumerate(GUARDS)],
+                         "Justin-Arnold/phyle": [dict(GUARDS[0], id=3, enforcement="evaluate")]}
+        self.collaborators = {"Justin-Arnold/lab": "write"}
+        self.invitations = [{"id": 7, "repository": {"full_name": "Justin-Arnold/secret-thing"},
+                             "invitee": {"login": AGENT}, "permissions": "write"}]
+        self.writes = []
+        self.lock = threading.Lock()
+
+    def handle(self, method, path, query, body, auth):
+        if path == "/user/repos":
+            assert auth == JUSTIN_TOKEN
+            return 200, paged(self.repos, query)
+        if path == "/user/repository_invitations":
+            assert auth == AGENT_TOKEN, "only the agents' account sees its invitations"
+            return 200, paged([i for i in self.invitations if i["invitee"]["login"] == AGENT], query)
+        m = re.fullmatch(r"/user/repository_invitations/(\d+)", path)
+        if m and method == "PATCH":
+            assert auth == AGENT_TOKEN, "only the agents' account accepts its invitations"
+            invite = next(i for i in self.invitations if i["id"] == int(m[1]))
+            self.invitations.remove(invite)
+            self.collaborators[invite["repository"]["full_name"]] = invite["permissions"]
+            self.writes.append(("accept", invite["repository"]["full_name"]))
+            return 204, None
+        assert auth == JUSTIN_TOKEN, f"{method} {path} as {auth}"
+        m = re.fullmatch(r"/repos/([^/]+/[^/]+)/(rulesets|invitations|collaborators)(?:/([^/]+))?(/permission)?", path)
+        full, kind, item, permission = m[1], m[2], m[3], m[4]
+        if kind == "rulesets":
+            have = self.rulesets.setdefault(full, [])
+            if method == "POST":
+                ruleset = dict(body, id=len(sum(self.rulesets.values(), [])) + 10)
+                have.append(ruleset)
+                self.writes.append(("ruleset", full))
+                return 201, ruleset
+            if method == "PUT":
+                i = next(i for i, r in enumerate(have) if r["id"] == int(item))
+                have[i] = dict(body, id=int(item))
+                self.writes.append(("ruleset", full))
+                return 200, have[i]
+            if item:
+                ruleset = next(r for r in have if r["id"] == int(item))
+                # GitHub adds its own fields and leaves out parameters that are false or empty.
+                rules = [{"type": r["type"], **({"parameters": {k: v for k, v in r["parameters"].items() if v}}
+                                                 if any((r.get("parameters") or {}).values()) else {})}
+                         for r in ruleset["rules"]]
+                return 200, {**ruleset, "rules": rules, "source": full, "node_id": "x", "_links": {}}
+            return 200, paged([{k: r[k] for k in ("id", "name", "target", "enforcement")} for r in have], query)
+        if kind == "invitations":
+            return 200, paged([i for i in self.invitations if i["repository"]["full_name"] == full], query)
+        if permission:
+            return 200, {"role_name": self.collaborators[full]}
+        if method == "PUT":
+            # The account must never get a repo before its rules.
+            names = {r["name"]: r for r in self.rulesets.get(full, [])}
+            assert all(names.get(g["name"], {}).get("enforcement") == "active" for g in GUARDS), f"{full} unguarded"
+            assert body == {"permission": "push"}, body
+            self.invitations.append({"id": 100 + len(self.writes), "repository": {"full_name": full},
+                                     "invitee": {"login": item}, "permissions": "write"})
+            self.writes.append(("invite", full))
+            return 201, {}
+        return (204, None) if full in self.collaborators else (404, {"message": "Not Found"})
+
+
+github = FakeGitHub()
+gh_server = serve(github)
+gh_url = f"http://127.0.0.1:{gh_server.server_address[1]}"
+REPO_SPEC = json.loads(json.dumps(SPEC))
+REPO_SPEC["repos"] = {
+    "owner": OWNER, "visibility": ["public", "private"], "skipArchived": True, "skipForks": True,
+    "exclude": ["skipme", "ghost"], "baseRefs": {"phyle": "dev"},
+    "project": {"description": "Worktrees from {baseRef}.", "status": "in_progress",
+                "executionWorkspacePolicy": {"enabled": True, "defaultMode": "isolated_workspace",
+                                             "allowIssueOverride": False,
+                                             "workspaceStrategy": {"type": "git_worktree", "baseRef": "{baseRef}",
+                                                                   "branchTemplate": "agent/paperclip/{{issue.identifier}}-{{slug}}"}}},
+    "github": {"collaborator": AGENT, "permission": "push", "rulesetFiles": ["guard-branches.json", "guard-tags.json"],
+               "token": {"sopsFile": "workbench.yaml", "path": "github/token"}},
+    "paperclipSecret": {"name": "GITHUB_TOKEN", "sopsFile": "workbench.yaml", "path": "github/token"},
+}
+repo_spec = spec_path.with_name("repo-spec.json")
+repo_spec.write_text(json.dumps(REPO_SPEC))
+for name, guard in zip(REPO_SPEC["repos"]["github"]["rulesetFiles"], GUARDS):
+    repo_spec.with_name(name).write_text(json.dumps(guard))
+(spec_path.parent / "workbench.yaml").write_text("sops")
+values = sops_values()
+values[str(spec_path.parent / "workbench.yaml")] = {"github": {"token": AGENT_TOKEN}}
+SOPS_VALUES.write_text(json.dumps(values))
+
+writes = len(fake.writes)
+out = run(url, str(repo_spec), github=gh_url)
+check("repos: dry run writes nothing anywhere", len(fake.writes) == writes and github.writes == [])
+check("repos: the rule picks owned, live, unexcluded repos, public and private",
+      "repos: 3 of Justin-Arnold's (public, private)" in out
+      and not any(f"Justin-Arnold/{name}" in out for name in ("old", "forked", "skipme")) and "someone" not in out)
+check("repos: a name the rule gives that isn't a repo is reported", "! repos: ghost isn't one of Justin-Arnold's repos" in out)
+check("repos: Paperclip's clone token is planned from SOPS", "+ secret GITHUB_TOKEN (from github/token)" in out)
+check("repos: a guarded repo is left alone", "= github Justin-Arnold/lab" in out)
+check("repos: drifted and missing rules, then the account",
+      "~ github Justin-Arnold/phyle: ruleset Only agent branches for collaborators put back, ruleset No tags from "
+      "collaborators added, flickering-text-387 invited (push), and accepts" in out)
+check("repos: a waiting invitation gets accepted",
+      "~ github Justin-Arnold/secret-thing: flickering-text-387 accepts its waiting invitation" in out)
+check("repos: a project for each repo", "+ project phyle on https://github.com/Justin-Arnold/phyle" in out
+      and "+ project secret-thing on https://github.com/Justin-Arnold/secret-thing" in out)
+
+out = run(url, str(repo_spec), "--apply", github=gh_url)
+order = [w for w in github.writes if w[1] == "Justin-Arnold/phyle"]
+check("repos: apply puts the rules on before inviting the account",
+      order == [("ruleset", "Justin-Arnold/phyle"), ("ruleset", "Justin-Arnold/phyle"),
+                ("invite", "Justin-Arnold/phyle"), ("accept", "Justin-Arnold/phyle")])
+check("repos: every picked repo ends up guarded, with the account on it",
+      all(github.collaborators.get(f"Justin-Arnold/{n}") == "write" for n in ("lab", "phyle", "secret-thing"))
+      and all(sorted(r["name"] for r in github.rulesets[f"Justin-Arnold/{n}"] if r["enforcement"] == "active")
+              == sorted(g["name"] for g in GUARDS) for n in ("lab", "phyle", "secret-thing"))
+      and not github.invitations)
+check("repos: nothing touches the skipped repos", not any(w[1].endswith(("/old", "/forked", "/skipme")) for w in github.writes))
+check("repos: Paperclip gets the agents' token as GITHUB_TOKEN", fake.secret_values.get("GITHUB_TOKEN") == AGENT_TOKEN)
+check("repos: no GitHub token is ever printed", not any(t in text for text in OUTPUTS for t in (JUSTIN_TOKEN, AGENT_TOKEN)))
+phyle = next((p for p in fake.state["projects"] if p["name"] == "phyle"), {})
+lab = next((p for p in fake.state["projects"] if p["name"] == "lab"), {})
+check("repos: a repo's project works from its own base branch",
+      phyle.get("workspaces", [{}])[0].get("defaultRef") == "dev"
+      and phyle.get("executionWorkspacePolicy", {}).get("workspaceStrategy", {}).get("baseRef") == "dev"
+      and lab.get("workspaces", [{}])[0].get("defaultRef") == "master")
+check("repos: a project carries the repo's description", lab.get("description") == "The lab.\n\nWorktrees from master.")
+writes, gh_writes = len(fake.writes), len(github.writes)
+out = run(url, str(repo_spec), "--apply", github=gh_url)
+check("repos: a second run changes nothing", len(fake.writes) == writes and len(github.writes) == gh_writes
+      and "0 change(s) made" in out)
+
+
+def refused_repos(what, change, message):
+    bad = json.loads(json.dumps(REPO_SPEC))
+    bad["repos"]["github"]["rulesets"] = json.loads(json.dumps(GUARDS))
+    change(bad)
+    names = []
+    for i, ruleset in enumerate(bad["repos"]["github"].pop("rulesets")):
+        names.append(f"bad-ruleset-{i}.json")
+        spec_path.with_name(names[-1]).write_text(json.dumps(ruleset))
+    bad["repos"]["github"]["rulesetFiles"] = names
+    bad_path = spec_path.with_name("bad-repos.json")
+    bad_path.write_text(json.dumps(bad))
+    writes, gh_writes = len(fake.writes), len(github.writes)
+    proc = run(url, str(bad_path), "--apply", ok=False, github=gh_url)
+    check(f"repos: {what} is refused before signing in", proc.returncode != 0 and message in proc.stderr
+          and "Approve" not in proc.stdout and len(fake.writes) == writes and len(github.writes) == gh_writes)
+
+
+refused_repos("more than push", lambda s: s["repos"]["github"].update(permission="admin"), "has to be push")
+refused_repos("a branch rule that lets main through",
+              lambda s: s["repos"]["github"]["rulesets"][0]["conditions"]["ref_name"]["exclude"].append("refs/heads/main"),
+              "must keep the account to agent/** branches")
+refused_repos("a rule that allows force pushes",
+              lambda s: s["repos"]["github"]["rulesets"][0]["rules"].pop(), "must keep the account to agent/** branches")
+refused_repos("rules only evaluated", lambda s: s["repos"]["github"]["rulesets"][1].update(enforcement="evaluate"),
+              "must keep the account to agent/** branches")
+refused_repos("a bypass for anyone but admins",
+              lambda s: s["repos"]["github"]["rulesets"][0]["bypass_actors"].append(
+                  {"actor_id": 1, "actor_type": "Integration", "bypass_mode": "always"}),
+              "must keep the account to agent/** branches")
+refused_repos("no clone token", lambda s: s["repos"].pop("paperclipSecret"), "repos doesn't say paperclipSecret")
+gh_server.shutdown()
 
 server.shutdown()
 if failures:

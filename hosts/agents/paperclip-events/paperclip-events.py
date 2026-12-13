@@ -18,8 +18,10 @@ a consumer. Who wants what is in targets():
 
 - agent-watch: questions, confirmations and approvals coming and going,
   issues created or changed, runs that finished, agents' status;
-- board-bridge: questions, confirmations and approvals coming and going;
-- agent-costs-<name>: each finished run of that agent.
+- board-bridge: questions, confirmations and approvals coming and going,
+  and runs that finished;
+- agent-costs-<name>: each finished run of that agent;
+- lane-fallback: runs that failed.
 
 After every (re)connect every consumer is nudged once, for whatever
 happened while the relay was away. The consumers' own timers stay as a
@@ -90,7 +92,12 @@ def targets(event, agents):
     elif kind == "heartbeat.run.status":
         # A run's status changes several times; only its end matters here.
         if payload.get("finishedAt"):
-            found.add("agent-watch")
+            # A run's end can leave a review its wake never came for
+            # (board-bridge.py says why).
+            found |= {"agent-watch", "board-bridge"}
+            # A failed run may have run out of its plan (./lane-fallback.nix).
+            if payload.get("status") == "failed":
+                found.add("lane-fallback")
             name = agents.get(payload.get("agentId"))
             if name:
                 found.add(f"agent-costs-{name}")
