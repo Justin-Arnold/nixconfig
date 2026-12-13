@@ -25,8 +25,8 @@
     "ui": {
       "when": "Frontends, layouts and screenshots, and the desktop's theming.",
       "lanes": [
-        { "agent": "Codex", "effort": "medium" },
-        { "agent": "Claude Code", "effort": "medium" }
+        { "agent": "Codex", "effort": "high" },
+        { "agent": "Claude Code", "effort": "high" }
       ]
     },
     "nix-infra": {

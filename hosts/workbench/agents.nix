@@ -47,6 +47,7 @@ let
   '';
 
   inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview pruneWorktrees;
+  skills = import ./skills.nix { inherit pkgs; };
 in
 {
   options.workbench = {
@@ -80,6 +81,16 @@ in
             type = lib.types.listOf lib.types.package;
             default = [ ];
             description = "What only this user gets on its PATH, like its vendor's CLI.";
+          };
+          skillsDir = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            description = "Where its CLI looks for the user's own skills, under its home.";
+          };
+          skills = lib.mkOption {
+            type = lib.types.attrsOf lib.types.package;
+            default = { };
+            description = "Skills linked into skillsDir, by name, from hosts/workbench/skills.nix.";
           };
         };
       });
@@ -128,6 +139,8 @@ in
         paperclip = true;
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBVjskQXbXJKfQmngMV5VeXS54ounZqaWIn5OdDHN5ZQ paperclip-claude@agents";
         packages = [ pkgs.claude-code pkgs.nodejs ];
+        skillsDir = ".claude/skills";
+        skills = { inherit (skills) frontend-design; };
       };
       codex = {
         uid = 3312;
@@ -136,6 +149,9 @@ in
         # Not nixpkgs' codex: OpenAI only offers GPT-6.3 Astra to 0.177.1 and
         # newer.
         packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ];
+        # Its CODEX_HOME is /paperclip/agent-codex/.codex, a link to this one.
+        skillsDir = ".codex/skills";
+        skills = { inherit (skills) frontend-design; };
       };
       grok = {
         uid = 3313;
@@ -186,7 +202,23 @@ in
         "d /paperclip 0755 root root - -"
         "d /paperclip/agent-codex 0700 agent-codex agent-codex - -"
         "L+ /paperclip/agent-codex/.codex - - - - ${homeOf "codex"}/.codex"
-      ];
+      ]
+      # Skills from the store, one link each. Paperclip puts its own skills
+      # in the same folder for each run, and only touches those.
+      ++ lib.concatMap (name:
+        let
+          a = cfg.agents.${name};
+          dir = "${homeOf name}/${a.skillsDir}";
+        in [
+          "d ${dirOf dir} 0755 ${userOf name} ${userOf name} - -"
+          "d ${dir} 0755 ${userOf name} ${userOf name} - -"
+        ] ++ lib.mapAttrsToList (skill: pkg: "L+ ${dir}/${skill} - - - - ${pkg}") a.skills
+      ) (lib.filter (name: cfg.agents.${name}.skills != { }) names);
+
+    assertions = map (name: {
+      assertion = cfg.agents.${name}.skills == { } || cfg.agents.${name}.skillsDir != null;
+      message = "workbench: agent-${name} has skills but no skillsDir to put them in.";
+    }) names;
 
     services.openssh.settings.AllowUsers = [ config.systemProfile.username ] ++ map userOf names;
     services.openssh.extraConfig = ''
