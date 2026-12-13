@@ -83,11 +83,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1796471349,
-        "narHash": "sha256-3l3+OAcygEFqChSqeT8C6rN+3Z8nzibSzko7wRMP+jA=",
+        "lastModified": 1797067281,
+        "narHash": "sha256-KLTcH5/Uy+vvWqQC6l5O5fhEkj/r38+M8Nw92cjsklQ=",
         "owner": "ilysenko",
         "repo": "codex-desktop-linux",
-        "rev": "2af0cb7995a80304814c9cfade6e48540ae9271a",
+        "rev": "fbe4d2058549b40b0accf278c1106fcd6c98e51b",
         "type": "github"
       },
       "original": {
