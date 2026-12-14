@@ -788,6 +788,9 @@ refused("a harness agent on Paperclip's own runner", lambda s: s["agents"][-1].u
 refused("a harness agent in an environment the spec doesn't have",
         lambda s: s["agents"][-1].update(environment="nowhere"), "isn't one in the spec")
 refused("Codex on its ACP engine", lambda s: s["agents"][-1]["adapterConfig"].pop("engine"), "needs engine cli")
+refused("Gemini on its ACP engine",
+        lambda s: s["agents"].append({"name": "Gemini", "adapterType": "gemini_local", "environment": "workbench-claude",
+                                      **HARNESS, "adapterConfig": {"model": "auto"}}), "needs engine cli")
 refused("max effort", lambda s: s["agents"][-2]["adapterConfig"].update(effort="max"), "xhigh is the most")
 refused("a key in an environment's config",
         lambda s: s["environments"][0]["config"].update(privateKey="x"), "not in config")

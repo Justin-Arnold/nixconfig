@@ -7,15 +7,16 @@
 # egress filter as on agents (the Internet, nothing in the LAN). Nix's build
 # users are filtered too, since they fetch sources for the agents' builds.
 #
-# The harness agents are agent-claude, agent-codex, agent-grok and
-# agent-designer (Claude Code again, reviewing UI work): Paperclip
-# itself logs in from its container on the agents VM, one SSH environment
-# each, ships the issue's worktree to ~/paperclip and runs the vendor's CLI
-# there. Each of these users holds its own vendor's login in its home
-# (~/.claude, ~/.codex, ~/.grok), on Justin's plan, and nothing else's, so a
-# run can't read another vendor's login. It can read its own: that's the
-# price of running the plan's CLI here. Paperclip relays the run's API calls
-# back over the same SSH connection, so the egress filter stays as it is.
+# The harness agents are agent-claude, agent-codex, agent-grok,
+# agent-designer (Claude Code again, reviewing UI work) and agent-gemini:
+# Paperclip itself logs in from its container on the agents VM, one SSH
+# environment each, ships the issue's worktree to ~/paperclip and runs the
+# vendor's CLI there. Each of these users holds its own vendor's login in its
+# home (~/.claude, ~/.codex, ~/.grok, ~/.gemini), on Justin's plan, and
+# nothing else's, so a run can't read another vendor's login. It can read its
+# own: that's the price of running the plan's CLI here. Paperclip relays the
+# run's API calls back over the same SSH connection, so the egress filter
+# stays as it is.
 #
 # On GitHub the agents push as one machine account with a classic token,
 # repo scope only. Fine-grained tokens can't act on repos where the account
@@ -171,6 +172,20 @@ in
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBDYw6pIE2A12MkVH9VSpiZAMgG7Mr4RX4SzgOq10XrK paperclip-designer@agents";
         packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
         skillsDir = ".claude/skills";
+        skills = { inherit (skills) frontend-design; };
+      };
+      # Gemini CLI, on Justin's Google login. Only takes issues assigned by
+      # hand for now.
+      gemini = {
+        uid = 3315;
+        paperclip = true;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOUELeoqd/oUfxQzJcqmTndeKqLowz2tppIVTpMVEE56 paperclip-gemini@agents";
+        # The -bin one: nixpkgs' gemini-cli is 0.47.0, from June, and this
+        # is 0.71.1.
+        packages = [ pkgs.gemini-cli-bin pkgs.nodejs ] ++ browser;
+        # Not ~/.gemini/skills: Paperclip deletes that folder on every run
+        # and copies its own skills in. The CLI reads ~/.agents/skills too.
+        skillsDir = ".agents/skills";
         skills = { inherit (skills) frontend-design; };
       };
     };

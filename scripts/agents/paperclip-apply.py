@@ -28,9 +28,9 @@ what the spec names:
   spec lists, timed heartbeats, and whether they may create agents. Keys the
   spec leaves out are left alone. A Hermes agent that's missing is hired with
   its API key taken from the company secret named in apiKeySecret, and
-  approved. A harness agent (Claude Code, Codex, Grok Build) is hired the
-  same way with the runner, SSH environment and instructions the spec
-  names, and those are kept in line too. Other agents, like the concierge,
+  approved. A harness agent (Claude Code, Codex, Grok Build, Gemini) is
+  hired the same way with the runner, SSH environment and instructions the
+  spec names, and those are kept in line too. Other agents, like the concierge,
   join through an invite, so they're never created, and their adapter
   settings are only reported.
 - routines, matched by title: description (from the markdown file the spec
@@ -125,13 +125,13 @@ HEARTBEAT_DEFAULTS = {"enabled": False, "intervalSec": 0, "wakeOnDemand": True, 
 
 # Adapters that run a vendor's CLI. Here they run it on workbench over SSH,
 # where the CLI's login is, so they hold no secret in Paperclip.
-HARNESS_ADAPTERS = {"claude_local", "codex_local", "grok_local"}
+HARNESS_ADAPTERS = {"claude_local", "codex_local", "grok_local", "gemini_local"}
 # Adapters whose settings this script changes. The OpenClaw adapter keeps its
 # gateway token and device key in the same settings, so it's only checked.
 PATCHABLE_ADAPTERS = {"hermes_gateway"} | HARNESS_ADAPTERS
 # Their ACP engine can't use the login on the remote machine, so these run
 # the CLI instead.
-CLI_ENGINE_ADAPTERS = {"claude_local", "codex_local"}
+CLI_ENGINE_ADAPTERS = {"claude_local", "codex_local", "gemini_local"}
 # A harness agent's instructions are one file, made from the files the spec
 # lists.
 INSTRUCTIONS_ENTRY = "AGENTS.md"

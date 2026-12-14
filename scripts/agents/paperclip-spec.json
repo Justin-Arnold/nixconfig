@@ -87,6 +87,23 @@
         "sopsFile": "../../secrets/hosts/agents.yaml",
         "path": "paperclip/environments/designer/ssh-key"
       }
+    },
+    {
+      "name": "workbench-gemini",
+      "description": "Gemini CLI on workbench, as agent-gemini with its own login there.",
+      "config": {
+        "host": "10.0.0.153",
+        "port": 22,
+        "username": "agent-gemini",
+        "remoteWorkspacePath": "/home/agent-gemini/paperclip",
+        "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
+        "strictHostKeyChecking": true,
+        "useHostAuth": true
+      },
+      "privateKey": {
+        "sopsFile": "../../secrets/hosts/agents.yaml",
+        "path": "paperclip/environments/gemini/ssh-key"
+      }
     }
   ],
   "repos": {
@@ -434,6 +451,35 @@
         {
           "heading": "The Designer",
           "file": "harness/designer.md"
+        },
+        {
+          "heading": "Writing for Paperclip",
+          "file": "../../hosts/agents/souls/paperclip-writing.md"
+        }
+      ],
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Gemini",
+      "role": "engineer",
+      "reportsTo": "Coordinator",
+      "adapterType": "gemini_local",
+      "runner": "legacy",
+      "environment": "workbench-gemini",
+      "adapterConfig": {
+        "engine": "cli",
+        "model": "pro",
+        "command": "gemini",
+        "timeoutSec": 3600
+      },
+      "instructions": [
+        {
+          "file": "harness/agent.md"
         },
         {
           "heading": "Writing for Paperclip",
