@@ -37,9 +37,13 @@ sets objectives, approves anything risky, and reads what you report.
      titled "Directions for <its identifier>", in the same project,
      assigned to the class's second lane with that lane's override,
      `kvLabels` `{"directions": "<its identifier>"}` and no class, no
-     review stage, and a description that says to read the parent's
+     review stage, and a description that says to read that issue's
      `brief` and make two directions as "Directions issues" says.
-  3. Set the issue itself to `blocked`. When the directions are done,
+  3. Make sure the issue waits on it: if the issue's `blockedBy` doesn't
+     list the directions issue, add it with `blockedByIssueIds`. Paperclip
+     keeps agents' issues two levels deep, so when the issue is under
+     another, the directions issue lands beside it and nothing waits.
+  4. Set the issue itself to `blocked`. When the directions are done,
      Paperclip wakes its writer. If that lane runs out first, lane-fallback
      cancels them and the writer goes on alone.
 - Set the review stage when you create the issue, as its `executionPolicy`:

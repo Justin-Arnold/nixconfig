@@ -86,23 +86,30 @@ def with_reviewer(policy, reviewer_id, keep=()):
 
 
 def directions(pc, issue, writer):
-    """The patches that let a directions issue's parent go on without it."""
-    out, me = [], issue["identifier"]
-    parent = pc.call("GET", f"/api/issues/{issue['parentId']}") if issue.get("parentId") else None
-    if parent and parent.get("status") in ("done", "cancelled"):
-        parent = None
-    if parent:
-        waits = [b["id"] for b in parent.get("blockedBy") or [] if b.get("id") != issue["id"]]
-        out.append((parent["id"], {
-            "blockedByIssueIds": waits, **({} if waits else {"status": "todo"}),
+    """The patches that let the issues waiting on a directions issue go on without it.
+
+    I find them by what the directions issue blocks, not by its parent: Paperclip
+    keeps agents' issues two levels deep, so when the writer's issue is itself a
+    child, the directions issue lands beside it (LAB-240 beside LAB-239).
+    """
+    out, me, done = [], issue["identifier"], ("done", "cancelled")
+    waiting = [pc.call("GET", f"/api/issues/{b['id']}") for b in issue.get("blocks") or []
+               if b.get("status") not in done]
+    waiting = [w for w in waiting if w.get("status") not in done]
+    for w in waiting:
+        waits = [b["id"] for b in w.get("blockedBy") or [] if b.get("id") != issue["id"]]
+        ready = not waits and w.get("status") not in ("in_progress", "in_review")
+        out.append((w["id"], {
+            "blockedByIssueIds": waits, **({"status": "todo"} if ready else {}),
             "comment": f"{writer} ran out of its plan's allowance before it finished {me}'s directions, "
                        f"so {me} is cancelled and this goes on without it: make the directions yourself, "
                        'as "Planning a look" says.'}))
+    names = " and ".join(w["identifier"] for w in waiting)
     out.append((issue["id"], {
         "status": "cancelled",
         "comment": f"{writer} ran out of its plan's allowance partway through these directions. They were a "
                    "cheap first try, not worth waiting on, so this is cancelled"
-                   + (f" and {parent['identifier']} goes on without it." if parent else ".")}))
+                   + (f" and {names} {'goes' if len(waiting) == 1 else 'go'} on without it." if waiting else ".")}))
     return out
 
 

@@ -86,8 +86,9 @@ pull request:
 For a `ui` issue that makes or changes a look, Justin picks a direction
 from pictures before there's a plan:
 
-1. If a directions issue under yours is done, fetch its branch and read
-   its directions: each is one option. Build one or two of your own that
+1. If your issue waits on a directions issue (its `directions` label names
+   yours; it may sit under your issue or beside it) and that's done, fetch
+   its branch and read its directions: each is one option. Build one or two of your own that
    differ from them and from each other. Without one, build two or three.
    Each is the main page only, a quick static mockup, with a line on the
    idea it's built on and how it moves. Make them really differ in layout,

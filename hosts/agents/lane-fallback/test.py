@@ -5,8 +5,8 @@ One issue for each case: moved down its lanes with the next effort and
 reviewer, put in its class's repo project on the way, back to the
 coordinator without a class, left on its last lane, a next lane that's
 paused, runs that aren't its business, and directions for a new look,
-cancelled so the issue that waits on them goes on. A second pass changes
-nothing.
+under or beside the issue that waits on them, cancelled so it goes on.
+A second pass changes nothing.
 
 usage: test.py <lane-fallback.py>
 """
@@ -95,22 +95,32 @@ class Fake:
             issue(10, "codex", "made-up"),                   # a class the table doesn't have
             dict(issue(11, "codex", None), kvLabels={"eval": "duration"}),  # an eval run: stays
             issue(12, "claude", "web", policy=DESIGN),       # moves to Codex; Designer stays, Reviewer reads code
-            # A new look: LAB-13 waits on its directions, LAB-14; LAB-16 on
-            # LAB-17's and on LAB-18 too; LAB-15's have no parent.
+            # A new look: LAB-13 waits on its directions, LAB-14, under it;
+            # LAB-16 on LAB-17's and on LAB-18 too; LAB-15's block nothing.
+            # LAB-19 is a child of the Coordinator's LAB-21, so its directions,
+            # LAB-20, sit beside it, under LAB-21, which waits only on LAB-19.
             dict(issue(13, "claude", "ui", status="blocked"), blockedBy=[{"id": "i14", "identifier": "LAB-14", "status": "in_progress"}]),
-            dict(issue(14, "codex", None, policy=None), kvLabels={"directions": "LAB-13"}, parentId="i13"),
+            dict(issue(14, "codex", None, policy=None), kvLabels={"directions": "LAB-13"}, parentId="i13",
+                 blocks=[{"id": "i13", "identifier": "LAB-13", "status": "blocked"}]),
             dict(issue(15, "codex", None, policy=None), kvLabels={"directions": "1"}),
             dict(issue(16, "claude", "ui", status="blocked"), blockedBy=[{"id": "i17", "identifier": "LAB-17", "status": "in_progress"},
                                                                        {"id": "i18", "identifier": "LAB-18", "status": "todo"}]),
-            dict(issue(17, "codex", None, policy=None), kvLabels={"directions": "LAB-16"}, parentId="i16"),
+            dict(issue(17, "codex", None, policy=None), kvLabels={"directions": "LAB-16"}, parentId="i16",
+                 blocks=[{"id": "i16", "identifier": "LAB-16", "status": "blocked"}]),
             issue(18, "infra", "nix-infra", status="todo"),
+            dict(issue(19, "codex", "ui", status="blocked"), parentId="i21",
+                 blockedBy=[{"id": "i20", "identifier": "LAB-20", "status": "in_progress"}]),
+            dict(issue(20, "claude", None, policy=None), kvLabels={"directions": "LAB-19"}, parentId="i21",
+                 blocks=[{"id": "i19", "identifier": "LAB-19", "status": "blocked"}]),
+            dict(issue(21, "coord", None, project=None, policy=None, status="blocked"),
+                 blockedBy=[{"id": "i19", "identifier": "LAB-19", "status": "blocked"}]),
         ]}
         self.runs = [run(1, "codex", "i1"), run(2, "codex", "i2"), run(3, "claude", "i3"), run(4, "codex", "i4"),
                      run(5, "codex", "i5"), run(6, "codex", "i6"), run(7, "codex", "i7"),
                      run(8, "codex", "i8", code="adapter_failed"), run(9, "codex", "i9", hours=72),
                      run(10, "codex", "i1", status="succeeded", code=None), run(11, "codex", "i10"),
                      run(12, "codex", "i11"), run(13, "claude", "i12"), run(14, "codex", "i14"),
-                     run(15, "codex", "i15"), run(16, "codex", "i17")]
+                     run(15, "codex", "i15"), run(16, "codex", "i17"), run(17, "claude", "i20")]
         self.patches = []
         self.lock = threading.Lock()
 
@@ -239,14 +249,19 @@ check("  ...then cancelled, not moved down a lane, saying why",
 check("  ...and a parent that waits on something else too keeps waiting on that",
       patches.get("LAB-16", {}).get("blockedByIssueIds") == ["i18"] and "status" not in patches["LAB-16"]
       and patches.get("LAB-17", {}).get("status") == "cancelled")
-check("directions with no parent are just cancelled",
+nineteen, twenty = patches.get("LAB-19", {}), patches.get("LAB-20", {})
+check("directions beside the issue that waits on them free that issue, not their parent",
+      nineteen.get("blockedByIssueIds") == [] and nineteen.get("status") == "todo"
+      and "LAB-21" not in patches and twenty.get("status") == "cancelled"
+      and "LAB-19 goes on without it" in twenty.get("comment", ""))
+check("directions that block nothing are just cancelled",
       patches.get("LAB-15", {}).get("status") == "cancelled" and patches["LAB-15"]["comment"].endswith("so this is cancelled."))
 
 before = len(fake.patches)
 proc = lane_fallback()
 check("a second pass changes nothing", proc.returncode == 0 and len(fake.patches) == before)
 check("it keeps which runs it handled", set(json.loads((tmp / "state" / "handled.json").read_text()))
-      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12", "r13", "r14", "r15", "r16"})
+      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12", "r13", "r14", "r15", "r16", "r17"})
 
 server.shutdown()
 if failures:
