@@ -151,7 +151,10 @@ class FakePaperclip:
             if self.refuse_resolve:
                 raise bb.Failure(f"POST {route}: HTTP 409 {self.refuse_resolve}")
             issue = self.issues[parts[2]]
-            assert body["actionId"] == (issue.get("activeRecoveryAction") or {}).get("id"), body
+            # As Paperclip does: the active action, or with none active, the
+            # settled one the hold names, which the board may reopen.
+            assert body["actionId"] == ((issue.get("activeRecoveryAction") or {}).get("id")
+                                        or (issue.get("executionBlocker") or {}).get("recoveryActionId")), body
             issue.update(status=body["sourceIssueStatus"], executionBlocker=None, activeRecoveryAction=None)
             return {"ok": True}
         if route == f"/api/companies/{COMPANY}/approvals":
@@ -708,6 +711,17 @@ async def hold_tests(tmp):
           and "board-bridge cleared that at" in texts(tg, bb.token_of(f"s:{quick}"))[-1])
     check("  ...and the holds that went are forgotten", set(bridge.state["holds"]) == {uid(2000 + n) for n in range(61, 67)})
     check("every call clearing holds made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
+
+    # LAB-226's: the hold names its recovery action, but Paperclip shows none
+    # as active.
+    pc = FakePaperclip()
+    quiet, run, action = hold(pc, 69)
+    pc.issues[quiet]["activeRecoveryAction"] = None
+    bridge = bb.Bridge(pc, folder(tmp, "inactive"), "https://paperclip.example/LAB")
+    bridge.channels = [FakeChannel("Telegram")]
+    await bridge.pass_once()
+    check("a hold whose recovery action Paperclip doesn't show as active is still cleared, by the hold's own id",
+          [(i, b["actionId"]) for i, b in pc.resolves] == [(quiet, action)])
 
     # Paperclip refusing the clear: tried again, then left to Justin.
     pc = FakePaperclip()

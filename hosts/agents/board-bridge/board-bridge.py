@@ -1021,7 +1021,10 @@ class Bridge:
             # products; the issue itself has them, but not the run going, which
             # the list has.
             full = None
-            if issue.get("createdByUserId") or asks or issue.get("activeRecoveryAction") or idle_review:
+            # Where a hold can sit: blocked or todo with nothing running, or with a
+            # recovery action. The list doesn't say; the issue does.
+            holdable = issue.get("status") in ("blocked", "todo") and not issue.get("activeRun")
+            if issue.get("createdByUserId") or asks or issue.get("activeRecoveryAction") or idle_review or holdable:
                 full = {**issue, **(call("GET", f"/api/issues/{issue['id']}") or {})}
             if idle_review and waits_on_agent(full):
                 stalled.append(full)
@@ -1160,7 +1163,11 @@ class Bridge:
         why, facts): "clear" with the facts for the evidence, "waiting"
         until why, "needs" Justin because why, or "cleared" already."""
         blocker = issue["executionBlocker"]
-        action = issue.get("activeRecoveryAction") or {}
+        # Paperclip doesn't always show the hold's recovery action as active
+        # (LAB-226's was settled as "no replay"). The board may still resolve
+        # it by the hold's own id, which reopens it, and Paperclip refuses that
+        # if it isn't the board's.
+        action = issue.get("activeRecoveryAction") or {"id": blocker.get("recoveryActionId"), "ownerType": "board"}
         run_id = blocker.get("runId")
         if memory.get("cleared"):
             return "cleared", "board-bridge cleared it", None
