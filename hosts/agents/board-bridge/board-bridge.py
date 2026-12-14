@@ -72,8 +72,9 @@ message, which buzzes, goes only when Justin is needed and no card covers
 it: when an issue is done with a pull request to land, and when a hold
 needs him. state.json keeps each message under `issues`.
 
-When the run that asked a card attached images, like design mockups, they
-go just before the card as an album, so a pick works from a phone.
+When the run that asked a card attached images, like design mockups, as
+work products or in its comments, they go just before the card as an
+album, so a pick works from a phone.
 
 The board key can do anything the board can, so the code calls only the
 routes in ROUTES and refuses any other.
@@ -696,11 +697,20 @@ def token_of(key):
 
 # Images for a card.
 
-def images_of(issue, interaction):
+def images_of(issue, interaction, comments=()):
     """The images the run that asked attached to the issue, oldest first:
-    what an agent shows Justin for a pick, like design mockups."""
+    what an agent shows Justin for a pick, like design mockups. They're the
+    issue's work products, or images in that run's comments, which is how
+    Claude Code showed LAB-226's."""
     run = interaction.get("sourceRunId")
     found = []
+    for comment in comments if run else ():
+        if run not in (comment.get("createdByRunId"), comment.get("derivedCreatedByRunId")):
+            continue
+        shown = re.findall(rf"!\[([^\]]*)\]\(/api/attachments/({ID})/content\)", comment.get("body") or "")
+        for n, (alt, attachment) in enumerate(shown):
+            found.append({"id": attachment, "type": None, "size": None, "name": None,
+                          "created": f"{comment.get('createdAt') or ''}#{n:03d}", "title": line(alt, 200)})
     for product in (issue or {}).get("workProducts") or []:
         meta = product.get("metadata") or {}
         if (run and product.get("type") == "artifact" and product.get("createdByRunId") == run
@@ -708,7 +718,10 @@ def images_of(issue, interaction):
             found.append({"id": meta["attachmentId"], "type": meta["contentType"], "size": meta.get("byteSize"),
                           "name": meta.get("originalFilename"), "created": product.get("createdAt") or "",
                           "title": line(product.get("title") or meta.get("originalFilename") or "", 200)})
-    return sorted(found, key=lambda image: image["created"])[:ALBUM]
+    seen = set()
+    found = [image for image in sorted(found, key=lambda image: image["created"])
+             if not (image["id"] in seen or seen.add(image["id"]))]
+    return found[:ALBUM]
 
 
 def upload_name(image, n):
@@ -1019,13 +1032,21 @@ class Bridge:
             rows[issue["id"]] = (issue, full, asks, pending)
             if issue.get("parentId"):
                 children.setdefault(issue["parentId"], []).append(issue["id"])
+            comments = None
             for i in asks:
-                item = items[f"i:{i['id']}"] = {
+                key = f"i:{i['id']}"
+                known = self.state["items"].get(key)
+                if known is not None:
+                    images = known["item"].get("images")
+                else:
+                    if comments is None and i.get("sourceRunId"):
+                        comments = call("GET", f"/api/issues/{issue['id']}/comments?order=desc&limit=100") or []
+                    images = images_of(full, i, comments or ())
+                item = items[key] = {
                     "type": "interaction", "kind": i.get("kind"), "id": i["id"], "created": i.get("createdAt") or "",
                     "issue": {"id": issue["id"], "identifier": issue.get("identifier"), "title": issue.get("title")},
                     "agent": agents.get(i.get("createdByAgentId")) or agents.get(issue.get("assigneeAgentId")),
                     "title": i.get("title"), "summary": i.get("summary"), "payload": i.get("payload") or {}}
-                images = images_of(full, i)
                 if images:
                     item["images"] = images
         # An agent's issue under a followed one is followed too: the

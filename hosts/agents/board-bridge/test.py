@@ -911,6 +911,33 @@ async def album_tests(tmp):
     check("every call for the album is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls)
           and ("GET", f"/api/attachments/{uid(4001)}/content", None) in pc.calls)
 
+    # LAB-226's way: the images in a comment of the run that asked.
+    pc = FakePaperclip()
+    issue = pc.issue(83, status="in_progress")
+    run = uid(3083)
+    for n in (6, 7, 8):
+        pc.attachments[uid(4000 + n)] = (f"image {n}".encode(), "image/png")
+    pc.comments[issue] = [
+        {"id": "c2", "createdByRunId": run, "createdAt": "2026-12-14T02:54:29Z",
+         "body": f"## A\n\n![A at 390 px](/api/attachments/{uid(4006)}/content)\n"
+                 f"![A at 1440 px](/api/attachments/{uid(4007)}/content)\n\nPick one in the card."},
+        {"id": "c1", "createdByRunId": uid(3084), "createdAt": "2026-12-14T02:50:00Z",
+         "body": f"![older](/api/attachments/{uid(4008)}/content)"}]
+    card = pc.ask(3, issue, "ask_user_questions", question("Which look?"), sourceRunId=run)
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, folder(tmp, "comments"), "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    check("images in the asking run's comment go as the album too, in the comment's order, captioned by their alt text",
+          tg.order == [("album", 2), ("send", bb.token_of(f"i:{card}"))]
+          and [i["data"] for i in tg.albums[0]] == [b"image 6", b"image 7"]
+          and [i["caption"] for i in tg.albums[0]] == ["LAB-83 · A at 390 px", "A at 1440 px"])
+    reads = len([c for c in pc.calls if c[1].startswith(f"/api/issues/{issue}/comments")])
+    await bridge.pass_once()
+    check("  ...and the comments are read once, for the new card",
+          reads == 1 and len([c for c in pc.calls if c[1].startswith(f"/api/issues/{issue}/comments")]) == 1
+          and len(tg.albums) == 1)
+
     # Through Telegram: one silent album, or one photo, uploaded with the call.
     api = FakeTelegramApi()
     telegram = bb.Telegram(api, str(JUSTIN_TG), bb.Bridge(FakePaperclip(), folder(tmp, "tg")))
