@@ -38,9 +38,12 @@ ROUTING = {
             {"agent": "Infra", "harness": False, "override": None},
             {"agent": "Codex", "harness": True, "override": {"adapterConfig": {"modelReasoningEffort": "high"}}},
             {"agent": "Claude Code", "harness": True, "override": {"adapterConfig": {"effort": "high"}}}]},
-        "ui": {"repo": None, "review": True, "lanes": [
+        "ui": {"repo": None, "review": True, "design": "Designer", "lanes": [
             {"agent": "Codex", "harness": True, "override": {"adapterConfig": {"modelReasoningEffort": "medium"}}},
             {"agent": "Grok Build", "harness": True, "override": {"adapterConfig": {"reasoningEffort": "medium"}}}]},
+        "web": {"repo": None, "review": True, "design": "Designer", "lanes": [
+            {"agent": "Claude Code", "harness": True, "override": {"adapterConfig": {"effort": "high"}}},
+            {"agent": "Codex", "harness": True, "override": {"adapterConfig": {"modelReasoningEffort": "high"}}}]},
         "big-read": {"repo": None, "review": False, "lanes": [
             {"agent": "Codex", "harness": True, "override": {"adapterConfig": {"modelReasoningEffort": "medium"}}},
             {"agent": "Claude Code", "harness": True, "override": {"adapterConfig": {"effort": "medium"}}}]},
@@ -54,8 +57,12 @@ AGENTS = [
     {"id": "grok", "name": "Grok Build", "status": "paused"},
     {"id": "infra", "name": "Infra", "status": "idle"},
     {"id": "rev", "name": "Reviewer", "status": "idle"},
+    {"id": "designer", "name": "Designer", "status": "idle"},
 ]
 REVIEW = {"stages": [{"id": "s1", "type": "review", "participants": [{"type": "agent", "agentId": "rev"}]}],
+          "maxReviewRounds": 2}
+DESIGN = {"stages": [{"id": "s0", "type": "review", "participants": [{"type": "agent", "agentId": "designer"}]},
+                     {"id": "s1", "type": "review", "participants": [{"type": "agent", "agentId": "codex"}]}],
           "maxReviewRounds": 2}
 
 
@@ -85,12 +92,13 @@ class Fake:
             issue(9, "codex", "code-large"),                 # too old
             issue(10, "codex", "made-up"),                   # a class the table doesn't have
             dict(issue(11, "codex", None), kvLabels={"eval": "duration"}),  # an eval run: stays
+            issue(12, "claude", "web", policy=DESIGN),       # moves to Codex; Designer stays, Reviewer reads code
         ]}
         self.runs = [run(1, "codex", "i1"), run(2, "codex", "i2"), run(3, "claude", "i3"), run(4, "codex", "i4"),
                      run(5, "codex", "i5"), run(6, "codex", "i6"), run(7, "codex", "i7"),
                      run(8, "codex", "i8", code="adapter_failed"), run(9, "codex", "i9", hours=72),
                      run(10, "codex", "i1", status="succeeded", code=None), run(11, "codex", "i10"),
-                     run(12, "codex", "i11")]
+                     run(12, "codex", "i11"), run(13, "claude", "i12")]
         self.patches = []
         self.lock = threading.Lock()
 
@@ -195,6 +203,11 @@ check("  ...and so does one whose class the table doesn't have",
       patches.get("LAB-10", {}).get("assigneeAgentId") == "coord"
       and "the class made-up, which the routing table doesn't have" in patches["LAB-10"].get("comment", ""))
 check("a paused next lane counts as none", set(patches.get("LAB-5", {})) == {"comment"})
+twelve = patches.get("LAB-12", {}).get("executionPolicy", {}).get("stages", [])
+check("a class with a design review keeps the Designer's stage and swaps only the code review's",
+      [s["id"] for s in twelve] == ["s0", "s1"]
+      and twelve[0]["participants"] == [{"type": "agent", "agentId": "designer"}]
+      and twelve[1]["participants"] == [{"type": "agent", "agentId": "rev"}])
 check("an issue that's moved on, a run that isn't about quota, and an old run are left alone",
       not {"LAB-6", "LAB-8", "LAB-9"} & set(patches))
 seven = patches.get("LAB-7", {})
@@ -207,7 +220,7 @@ before = len(fake.patches)
 proc = lane_fallback()
 check("a second pass changes nothing", proc.returncode == 0 and len(fake.patches) == before)
 check("it keeps which runs it handled", set(json.loads((tmp / "state" / "handled.json").read_text()))
-      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12"})
+      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12", "r13"})
 
 server.shutdown()
 if failures:

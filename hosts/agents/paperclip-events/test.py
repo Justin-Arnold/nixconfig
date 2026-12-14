@@ -8,7 +8,7 @@ holds the live websocket. The checks:
 
 - a connect nudges every consumer once, the agent-costs ones included;
 - each event nudges only the consumers that want it, and only those that
-  are on;
+  are on, the bridge on new and changed issues and runs starting too;
 - what isn't JSON, and events nobody wants, nudge nothing;
 - status.json says connected, with nudge counts, and never holds the key;
 - when Paperclip drops the connection, the relay says so, connects again
@@ -69,13 +69,16 @@ def test_targets():
           "an answered question does too")
     check(t(activity("approval.created"), agents) == {"agent-watch", "board-bridge"}, "a new approval does too")
     check(t(activity("approval.approved"), agents) == {"agent-watch", "board-bridge"}, "an approved one does too")
-    check(t(activity("issue.updated"), agents) == {"agent-watch"}, "a changed issue nudges agent-watch")
-    check(t(activity("issue.created"), agents) == {"agent-watch"}, "so does a new issue")
+    check(t(activity("issue.updated"), agents) == {"agent-watch", "board-bridge"},
+          "a changed issue nudges agent-watch and the bridge")
+    check(t(activity("issue.created"), agents) == {"agent-watch", "board-bridge"}, "so does a new issue")
+    check(t(activity("issue.checked_out"), agents) == {"agent-watch"}, "a checkout nudges agent-watch alone")
     check(t(activity("issue.comment_added"), agents) == set(), "a comment nudges nobody")
     check(t(activity("routine.run_triggered"), agents) == set(), "nor does a routine run")
     check(t(run_status(INFRA, True), agents) == {"agent-watch", "board-bridge", "agent-costs-infra"},
           "infra's finished run nudges agent-watch, board-bridge and agent-costs-infra")
-    check(t(run_status(INFRA, False), agents) == set(), "a run that's still going nudges nobody")
+    check(t(run_status(INFRA, False), agents) == {"board-bridge"},
+          "a run that starts nudges the bridge alone, not agent-costs or agent-watch")
     failed = run_status(OTHER, True)
     failed["payload"]["status"] = "failed"
     check(t(failed, agents) == {"agent-watch", "board-bridge", "lane-fallback"}, "a failed run nudges lane-fallback too")
@@ -181,9 +184,15 @@ async def test_relay():
         await socket.send_str("not json")
         await socket.send_str(json.dumps(activity("issue.comment_added")))
         await socket.send_str(json.dumps(activity("issue.created")))
-        await until(lambda: pending(events, "agent-watch"), "a new issue nudges agent-watch")
-        check(not pending(events, "board-bridge") and not pending(events, "agent-costs-infra"),
-              "what isn't JSON and a comment nudge nobody")
+        await until(lambda: pending(events, "agent-watch") and pending(events, "board-bridge"),
+                    "a new issue nudges agent-watch and the bridge")
+        check(not pending(events, "agent-costs-infra"), "what isn't JSON and a comment nudge nobody")
+
+        clear(events)
+        await socket.send_str(json.dumps(run_status(INFRA, False)))
+        await until(lambda: pending(events, "board-bridge"), "a run starting nudges the bridge")
+        check(not pending(events, "agent-watch") and not pending(events, "agent-costs-infra"),
+              "and nobody else")
 
         clear(events)
         await socket.send_str(json.dumps(run_status(INFRA, True)))
@@ -195,7 +204,7 @@ async def test_relay():
         text = (state / "status.json").read_text()
         check(KEY not in text, "status.json never holds the key")
         status = json.loads(text)
-        check(status["nudges"]["agent-watch"] == 4 and status["nudges"]["board-bridge"] == 3,
+        check(status["nudges"]["agent-watch"] == 4 and status["nudges"]["board-bridge"] == 5,
               "status.json counts each consumer's nudges")
 
         clear(events)

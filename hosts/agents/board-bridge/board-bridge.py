@@ -45,6 +45,34 @@ status version. paperclip-events nudges the bridge when a run ends, which
 is when a review is left like this, and the bridge reads again when one
 comes due rather than waiting for its next poll.
 
+It clears Paperclip's own holds when that's safe. After Paperclip stops a
+run of its own it can hold the issue (an execution blocker with a recovery
+action for the board), and nothing runs on it until someone resolves the
+hold. The bridge resolves it only when all of these are true:
+
+- the hold is for a run to reconcile (RECONCILE), and its recovery action
+  is the board's;
+- Paperclip started that run itself (automation), it lasted under
+  QUICK_RUN seconds, its log is empty and it left no comments;
+- no question or confirmation is waiting on the issue. If one is, it waits
+  for the answer, since clearing wakes the agent.
+
+Then it resolves the hold as restored, with the issue back in todo and the
+evidence built from those facts, and records the clear in status.json under
+`cleared`. Anything else is Justin's: agent-watch raises HeldByPaperclip.
+
+Each issue a person filed gets one status message, from filing until it's
+done or cancelled: its title, what's happening now and what's next, its
+pull request, and a link. It's edited in place as the issue moves on, and
+edits don't buzz. The phases are planning, waiting on Justin, building, in
+review (design or code, by whom), held by Paperclip, and done. A new
+message, which buzzes, goes only when Justin is needed and no card covers
+it: when an issue is done with a pull request to land, and when a hold
+needs him. state.json keeps each message under `issues`.
+
+When the run that asked a card attached images, like design mockups, they
+go just before the card as an album, so a pick works from a phone.
+
 The board key can do anything the board can, so the code calls only the
 routes in ROUTES and refuses any other.
 
@@ -64,6 +92,7 @@ import signal
 import sys
 import urllib.error
 import urllib.request
+import uuid
 
 log = logging.getLogger("board-bridge")
 
@@ -84,6 +113,11 @@ ROUTES = [
     ("GET", "/api/issues/{id}"),
     ("GET", "/api/companies/{id}/heartbeat-runs"),
     ("POST", "/api/agents/{id}/wakeup"),
+    ("GET", "/api/heartbeat-runs/{id}"),
+    ("GET", "/api/heartbeat-runs/{id}/log"),
+    ("GET", "/api/issues/{id}/comments"),
+    ("POST", "/api/issues/{id}/recovery-actions/resolve"),
+    ("GET", "/api/attachments/{id}/content"),
 ]
 _ROUTES = [(method, re.compile(re.escape(path).replace(re.escape("{id}"), ID) + "$")) for method, path in ROUTES]
 # How long a review waits on its agent before the bridge wakes it, and how
@@ -105,6 +139,21 @@ MAX_OPTIONS = 20
 # on a phone.
 MAX_QUESTIONS = 4
 ROW = 5
+# The hold the bridge clears, and how short the stopped run has to be.
+RECONCILE = "legacy_execution_requires_reconciliation"
+QUICK_RUN = 30
+# Clears Paperclip refuses before the hold is left to Justin.
+CLEAR_TRIES = 3
+# The agent whose review stage is the design's; any other agent's is code.
+DESIGNER = "Designer"
+# A pull request in one of these has nothing left to land.
+LANDED = {"merged", "closed", "failed", "archived"}
+# Images for a card: what Telegram shows as photos, at most ten an album,
+# 10 MB each and 40 MB in all.
+PHOTO_TYPES = {"image/png", "image/jpeg", "image/webp"}
+ALBUM = 10
+MAX_IMAGE = 10_000_000
+ALBUM_BYTES = 40_000_000
 
 
 class Failure(Exception):
@@ -147,16 +196,31 @@ class Paperclip:
         self.key = key
 
     def call(self, method, path, body=None):
+        raw, _ = self.send(method, path, body)
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError:
+            raise Failure(f"{method} {path.split('?')[0]} answered with something that isn't JSON") from None
+
+    def fetch(self, path, limit):
+        """A file's bytes and type, like an attachment's, up to limit bytes."""
+        raw, kind = self.send("GET", path, accept="*/*", limit=limit)
+        if len(raw) > limit:
+            raise Failure(f"GET {path.split('?')[0]} is over {limit // 1_000_000} MB")
+        return raw, kind
+
+    def send(self, method, path, body=None, accept="application/json", limit=None):
         if not allowed(method, path):
             raise Failure(f"{method} {path.split('?')[0]} isn't a call the bridge makes")
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method, headers={
-            "Accept": "application/json", "Authorization": f"Bearer {self.key}",
+            "Accept": accept, "Authorization": f"Bearer {self.key}",
             **({"Content-Type": "application/json"} if data is not None else {})})
         where = f"{method} {path.split('?')[0]}"
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                raw = resp.read()
+                raw = resp.read() if limit is None else resp.read(limit + 1)
+                kind = resp.headers.get_content_type()
         except urllib.error.HTTPError as err:
             raw = err.read(2000).decode(errors="replace")
             try:
@@ -166,10 +230,7 @@ class Paperclip:
             raise Failure(f"{where}: HTTP {err.code} {line(detail, 200).replace(self.key, '<key>')}") from None
         except (urllib.error.URLError, OSError) as err:
             raise Failure(f"{where}: can't reach Paperclip: {getattr(err, 'reason', err)}") from None
-        try:
-            return json.loads(raw) if raw else None
-        except ValueError:
-            raise Failure(f"{where} answered with something that isn't JSON") from None
+        return raw, kind
 
 
 # What an item looks like on a phone.
@@ -629,6 +690,187 @@ def token_of(key):
     return hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
+# Images for a card.
+
+def images_of(issue, interaction):
+    """The images the run that asked attached to the issue, oldest first:
+    what an agent shows Justin for a pick, like design mockups."""
+    run = interaction.get("sourceRunId")
+    found = []
+    for product in (issue or {}).get("workProducts") or []:
+        meta = product.get("metadata") or {}
+        if (run and product.get("type") == "artifact" and product.get("createdByRunId") == run
+                and meta.get("contentType") in PHOTO_TYPES and re.fullmatch(ID, str(meta.get("attachmentId")))):
+            found.append({"id": meta["attachmentId"], "type": meta["contentType"], "size": meta.get("byteSize"),
+                          "name": meta.get("originalFilename"), "created": product.get("createdAt") or "",
+                          "title": line(product.get("title") or meta.get("originalFilename") or "", 200)})
+    return sorted(found, key=lambda image: image["created"])[:ALBUM]
+
+
+def upload_name(image, n):
+    """A file name safe in a multipart header."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", str(image.get("name") or ""))[:80]
+    return name or f"image-{n + 1}.{image['type'].split('/')[1]}"
+
+
+def form_data(fields, files, boundary):
+    """multipart/form-data for an upload: each field as text, JSON when it
+    isn't a string, and files as (name, bytes, type)."""
+    out = bytearray()
+    for name, value in fields.items():
+        out += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
+        out += (value if isinstance(value, str) else json.dumps(value)).encode() + b"\r\n"
+    for name, (filename, data, kind) in files.items():
+        out += (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                f"Content-Type: {kind}\r\n\r\n").encode() + data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out)
+
+
+# An issue's status message.
+
+def pull_request(issue):
+    """The issue's pull request from its work products, as {"number",
+    "url", "status"}, or None."""
+    found = [w for w in (issue or {}).get("workProducts") or [] if w.get("type") == "pull_request" and w.get("url")]
+    if not found:
+        return None
+    product = next((w for w in found if w.get("isPrimary")), found[0])
+    number = re.search(r"/pull/(\d+)", product["url"])
+    return {"number": number[1] if number else None, "url": product["url"], "status": product.get("status")}
+
+
+def pr_name(pr):
+    return f"PR {pr['number']}" if pr["number"] else "its PR"
+
+
+def stage_phrase(kind, name):
+    if kind == "approval":
+        return f"approval by {name}"
+    if name == "you":
+        return "your review"
+    return f"{'design' if name == DESIGNER else 'code'} review by {name}"
+
+
+def stages_of(issue, agents):
+    """[(stage id, what it is)] for the issue's review and approval stages,
+    in order."""
+    out = []
+    for stage in (issue.get("executionPolicy") or {}).get("stages") or []:
+        names = ["you" if p.get("type") == "user" else agents.get(p.get("agentId")) or "an agent"
+                 for p in stage.get("participants") or []]
+        out.append((stage.get("id"), stage_phrase(stage.get("type"), " or ".join(names) or "nobody")))
+    return out
+
+
+def asks_what(interaction):
+    payload = interaction.get("payload") or {}
+    questions = payload.get("questions") or []
+    return (interaction.get("title") or payload.get("title") or (questions[0].get("prompt") if questions else None)
+            or payload.get("prompt") or (interaction.get("kind") or "a question").replace("_", " "))
+
+
+def phase_of(issue, asks, hold, agents):
+    """Where an issue a person filed stands, as {"key", "now", "next",
+    "timed"}. asks are its cards for the board, hold what the bridge made of
+    a hold on it. key changes when the phase does, and a timed phase says
+    since when."""
+    if issue is None:
+        return {"key": "gone", "now": "Gone from Paperclip", "next": "nothing"}
+    status = issue.get("status")
+    pr = pull_request(issue)
+    landing = pr and pr.get("status") not in LANDED
+    finish = f"it's ready for you to land {pr_name(pr)}" if landing else "it's done"
+    run = issue.get("activeRun") or {}
+    agent = run.get("agentId") or issue.get("assigneeAgentId")
+    who = agents.get(agent) or ("you" if issue.get("assigneeUserId") else "nobody yet")
+    stages = stages_of(issue, agents)
+    if status == "done":
+        return {"key": "done", "now": "Done", "next": f"you land {pr_name(pr)}" if landing else "nothing"}
+    if status == "cancelled":
+        return {"key": "cancelled", "now": "Cancelled", "next": "nothing"}
+    if asks:
+        asker = agents.get(asks[0].get("createdByAgentId")) or who
+        if hold and hold["verdict"] == "needs":
+            then = f"answer it, then Paperclip's hold needs you: {hold['why']}"
+        elif hold:
+            then = f"board-bridge clears Paperclip's hold and {asker} carries on once you answer"
+        else:
+            then = f"{asker} carries on once you answer"
+        return {"key": f"asks:{asks[0]['id']}", "now": f"Waiting on you: {line(asks_what(asks[0]), 150)}", "next": then}
+    if hold:
+        if hold["verdict"] == "cleared":
+            return {"key": "held:cleared", "now": "Held by Paperclip after a run it stopped; board-bridge cleared it",
+                    "next": f"{who} carries on"}
+        if hold["verdict"] == "waiting":
+            return {"key": "held:waiting", "now": "Held by Paperclip after a run it stopped",
+                    "next": f"board-bridge clears it once {hold['why']}"}
+        return {"key": "held:needs", "now": "Held by Paperclip", "next": f"needs you: {hold['why']}"}
+    state = issue.get("executionState") or {}
+    participant = state.get("currentParticipant") or {}
+    if status == "in_review" and state.get("status") == "pending" and participant:
+        ids = [stage for stage, _ in stages]
+        rest = [phrase for _, phrase in stages[ids.index(state["currentStageId"]) + 1:]] \
+            if state.get("currentStageId") in ids else []
+        after = ", then ".join(rest + [finish])
+        if participant.get("type") == "user":
+            mine = "your approval" if state.get("currentStageType") == "approval" else "your review"
+            return {"key": f"review:{state.get('currentStageId')}:you", "now": f"Waiting on you: {mine}", "next": after}
+        name = agents.get(participant.get("agentId")) or "an agent"
+        return {"key": f"review:{state.get('currentStageId')}:{participant.get('agentId')}",
+                "now": f"In {stage_phrase(state.get('currentStageType'), name)}", "timed": True, "next": after}
+    if status == "blocked":
+        descriptor = issue.get("unblockDescriptor") or {}
+        action = line(descriptor.get("action"), 150)
+        if descriptor.get("owner") == "board":
+            return {"key": "blocked:you", "now": f"Waiting on you: {action or 'it is blocked on you'}",
+                    "next": f"{who} carries on once that's done"}
+        return {"key": "blocked", "now": "Blocked" + (f": {action}" if action else ""),
+                "next": f"{who} carries on once it's unblocked"}
+    if status == "backlog":
+        return {"key": "backlog", "now": "In the backlog", "next": "it waits until it's moved to todo"}
+    if issue.get("workMode") == "planning":
+        return {"key": f"planning:{agent}", "now": f"Planning: {who}", "timed": True,
+                "next": "you confirm the plan, then it's built"}
+    if status == "in_review":
+        return {"key": "in_review", "now": "In review", "next": finish}
+    after = ", then ".join([phrase for _, phrase in stages] + [finish]) if stages else f"{finish} once {who} finishes"
+    if status == "todo" and not run:
+        return {"key": f"queued:{agent}", "now": f"Waiting for {who} to start", "timed": True, "next": after}
+    return {"key": f"building:{agent}", "now": f"Building: {who}", "timed": True, "next": after}
+
+
+def pings_of(issue, asks, hold):
+    """The new messages, which buzz, as (kind, text): only when Justin is
+    needed and no card covers it."""
+    if issue is None:
+        return []
+    name = issue.get("identifier")
+    pr = pull_request(issue)
+    if issue.get("status") == "done" and pr and pr.get("status") not in LANDED:
+        return [("ready", f"{name} is ready to land: {pr_name(pr)} {pr['url']}")]
+    if issue.get("status") != "cancelled" and hold and hold["verdict"] == "needs" and not asks:
+        return [(f"held:{hold['action']}", f"{name} is held and needs you: {hold['why']}.")]
+    return []
+
+
+def clock(moment, at):
+    moment = when(moment)
+    return f"{moment:%H:%M} UTC" if moment.date() == at.date() else f"{moment:%b} {moment.day} {moment:%H:%M} UTC"
+
+
+def status_text(entry, issue, phase, at):
+    lines = [f"{entry['identifier']} · {line(entry.get('title'), 200)}",
+             f"Now: {phase['now']}" + (f", since {clock(entry['since'], at)}" if phase.get("timed") else ""),
+             f"Next: {phase['next']}"]
+    pr = pull_request(issue)
+    if pr:
+        lines.append(f"{pr_name(pr).replace('its PR', 'PR')}: {pr['url']}")
+    if entry.get("cleared"):
+        lines.append(f"Paperclip held it after a run it stopped; board-bridge cleared that at {clock(entry['cleared'], at)}.")
+    return "\n".join(lines)
+
+
 class Bridge:
     def __init__(self, paperclip, state_dir, link=None, prefix="LAB", poll=20, retry=20,
                  grace=REVIEW_GRACE, rewake=REWAKE):
@@ -639,6 +881,12 @@ class Bridge:
         # the next of them is due a wake.
         self.stalled = []
         self.due = None
+        # From the last read: the issues Paperclip holds, with what's waiting on
+        # each, and the issues a person filed, with their cards for the board.
+        # verdicts is what clear_holds made of each hold, by issue.
+        self.held = []
+        self.tracked = {}
+        self.verdicts = {}
         self.agents = {}
         self.dir = pathlib.Path(state_dir)
         self.link = link
@@ -659,6 +907,8 @@ class Bridge:
             self.state = {}
         self.state.setdefault("items", {})
         self.state.setdefault("reviews", {})
+        self.state.setdefault("issues", {})
+        self.state.setdefault("holds", {})
         try:
             self.status = json.loads((self.dir / "status.json").read_text())
         except (FileNotFoundError, ValueError):
@@ -666,6 +916,7 @@ class Bridge:
         self.status["started"] = iso(now())
         self.status.setdefault("answered", {})
         self.status.setdefault("recent", [])
+        self.status.setdefault("cleared", [])
         self.errors = []
 
     # State and status.
@@ -680,6 +931,10 @@ class Bridge:
              "sent": sorted(e.get("sent") or {}), "created": e["item"].get("created"),
              "sent_at": e.get("sent_at") or {}, "answered": e.get("done")}
             for key, e in sorted(self.state["items"].items())]
+        self.status["issues"] = [
+            {"issue": e.get("identifier"), "phase": e.get("phase"), "since": e.get("since"),
+             "sent": sorted(e.get("ref") or {}), "pinged": e.get("pinged") or []}
+            for _, e in sorted(self.state["issues"].items())]
         # agent-watch reads it as another user.
         write_json(self.dir / "status.json", self.status, 0o644)
 
@@ -696,7 +951,9 @@ class Bridge:
     # Reading Paperclip.
 
     def read(self):
-        """Every pending item, by key."""
+        """Every pending item, by key. On the way it keeps what the rest of
+        the pass needs: reviews Paperclip forgot, issues Paperclip holds, and
+        the issues a person filed."""
         call = self.paperclip.call
         if self.company is None:
             company = next((c for c in call("GET", "/api/companies") or [] if c.get("issuePrefix") == self.prefix), None)
@@ -706,27 +963,46 @@ class Bridge:
         base = f"/api/companies/{self.company}"
         agents = self.agents = {a["id"]: a.get("name") for a in call("GET", f"{base}/agents") or []}
         items = {}
-        stalled = []
+        stalled, held, tracked = [], [], {}
         for issue in call("GET", f"{base}/issues?status={OPEN_ISSUE}&limit=1000") or []:
             interactions = call("GET", f"/api/issues/{issue['id']}/interactions") or []
-            if issue.get("status") == "in_review" and not any(i.get("status") == "pending" for i in interactions):
-                # The issue list leaves out the execution state; the issue itself has it.
-                full = call("GET", f"/api/issues/{issue['id']}") or {}
-                if waits_on_agent(full):
-                    stalled.append(full)
-            for i in interactions:
-                if i.get("status") != "pending" or i.get("addresseeAgentId"):
-                    continue
-                items[f"i:{i['id']}"] = {
+            pending = [i for i in interactions if i.get("status") == "pending"]
+            asks = sorted((i for i in pending if not i.get("addresseeAgentId")), key=lambda i: i.get("createdAt") or "")
+            idle_review = issue.get("status") == "in_review" and not pending
+            # The issue list leaves out the execution state, the hold and the work
+            # products; the issue itself has them, but not the run going, which
+            # the list has.
+            full = None
+            if issue.get("createdByUserId") or asks or issue.get("activeRecoveryAction") or idle_review:
+                full = {**issue, **(call("GET", f"/api/issues/{issue['id']}") or {})}
+            if idle_review and waits_on_agent(full):
+                stalled.append(full)
+            if full and full.get("executionBlocker"):
+                held.append((full, pending))
+            if issue.get("createdByUserId"):
+                tracked[issue["id"]] = (full, asks)
+            for i in asks:
+                item = items[f"i:{i['id']}"] = {
                     "type": "interaction", "kind": i.get("kind"), "id": i["id"], "created": i.get("createdAt") or "",
                     "issue": {"id": issue["id"], "identifier": issue.get("identifier"), "title": issue.get("title")},
                     "agent": agents.get(i.get("createdByAgentId")) or agents.get(issue.get("assigneeAgentId")),
                     "title": i.get("title"), "summary": i.get("summary"), "payload": i.get("payload") or {}}
+                images = images_of(full, i)
+                if images:
+                    item["images"] = images
+        # A status message whose issue isn't open any more gets its last word.
+        for issue_id in [k for k in list(self.state["issues"]) if k not in tracked]:
+            try:
+                tracked[issue_id] = (call("GET", f"/api/issues/{issue_id}"), [])
+            except Failure as err:
+                if "HTTP 404" not in str(err):
+                    raise
+                tracked[issue_id] = (None, [])
         for a in call("GET", f"{base}/approvals?status=pending") or []:
             items[f"a:{a['id']}"] = {
                 "type": "approval", "kind": a.get("type"), "id": a["id"], "created": a.get("createdAt") or "",
                 "agent": agents.get(a.get("requestedByAgentId")), "payload": a.get("payload") or {}}
-        self.stalled = stalled
+        self.stalled, self.held, self.tracked = stalled, held, tracked
         return items
 
     def rouse(self):
@@ -798,6 +1074,206 @@ class Bridge:
             raise
         return next((i for i in listed if i.get("id") == item["id"]), None)
 
+    # Paperclip's holds.
+
+    def judge_hold(self, issue, pending, memory):
+        """What to do with a hold on an issue (see the top), as (verdict,
+        why, facts): "clear" with the facts for the evidence, "waiting"
+        until why, "needs" Justin because why, or "cleared" already."""
+        blocker = issue["executionBlocker"]
+        action = issue.get("activeRecoveryAction") or {}
+        run_id = blocker.get("runId")
+        if memory.get("cleared"):
+            return "cleared", "board-bridge cleared it", None
+        if blocker.get("cause") != RECONCILE:
+            return "needs", f"Paperclip holds it for {line(blocker.get('cause') or 'no reason it gives', 80)}", None
+        if not blocker.get("recoveryActionId") or action.get("id") != blocker["recoveryActionId"] \
+                or action.get("ownerType") != "board" or not run_id:
+            return "needs", "its recovery action isn't one the board can clear", None
+        if memory.get("tries", 0) >= CLEAR_TRIES:
+            return "needs", f"clearing it failed: {memory.get('error')}", None
+        if pending:
+            # Clearing wakes the agent, which should wake to the answer.
+            return "waiting", "the card is answered", None
+        if issue.get("activeRun"):
+            return "waiting", "the run going ends", None
+        if (issue.get("executionState") or {}).get("status") == "pending":
+            return "needs", "a review stage waits on it, and todo would skip it", None
+        call = self.paperclip.call
+        run = call("GET", f"/api/heartbeat-runs/{run_id}") or {}
+        if run.get("invocationSource") != "automation":
+            return "needs", f"the run it stopped was started by {run.get('invocationSource') or 'someone'}, not Paperclip", None
+        if run.get("issueId") != issue["id"]:
+            return "needs", "the run it stopped was on another issue", None
+        if not run.get("finishedAt"):
+            return "waiting", "the run it stopped ends", None
+        seconds = (when(run["finishedAt"]) - when(run.get("startedAt") or run["createdAt"])).total_seconds()
+        if seconds >= QUICK_RUN:
+            return "needs", f"the run it stopped went on for {seconds:.0f} s", None
+        output = call("GET", f"/api/heartbeat-runs/{run_id}/log") or {}
+        if (output.get("content") or "").strip() or run.get("lastOutputBytes"):
+            return "needs", "the run it stopped wrote a log", None
+        comments = call("GET", f"/api/issues/{issue['id']}/comments?order=desc&limit=100") or []
+        if any(run_id in (c.get("createdByRunId"), c.get("derivedCreatedByRunId")) for c in comments):
+            return "needs", "the run it stopped left comments", None
+        return "clear", None, {"run": run, "seconds": seconds, "action": action["id"]}
+
+    def resolve_hold(self, issue, facts):
+        """Resolve the hold the way LAB-224's was by hand: restored, back to
+        todo, the run stopped and nothing done. Returns the evidence."""
+        run = facts["run"]
+        evidence = (f"board-bridge checked run {run['id']}: Paperclip started it itself ({run['invocationSource']}), "
+                    f"it ran {facts['seconds']:.1f} s and ended {run.get('status') or 'stopped'}"
+                    + (f" ({line(run['errorCode'], 80)})" if run.get("errorCode") else "")
+                    + f", its log is empty, and it left no comments on {issue.get('identifier')}. "
+                    "It did nothing, so there's nothing to reconcile.")
+        self.paperclip.call("POST", f"/api/issues/{issue['id']}/recovery-actions/resolve", {
+            "actionId": facts["action"], "outcome": "restored", "sourceIssueStatus": "todo",
+            "executionReconciliation": {"runId": run["id"], "providerStopped": True, "actionOutcome": "not_performed",
+                                        "outcomeEvidence": evidence},
+            "resolutionNote": "Cleared by board-bridge: the run Paperclip stopped did nothing, so the work carries on."})
+        return evidence
+
+    async def clear_holds(self):
+        """Clear each hold that's safe to (see the top), and keep what was
+        made of every hold for the status messages."""
+        holds = self.state["holds"]
+        verdicts, live = {}, set()
+        for issue, pending in self.held:
+            blocker = issue["executionBlocker"]
+            key = blocker.get("recoveryActionId") or f"run:{blocker.get('runId')}"
+            live.add(key)
+            memory = holds.setdefault(key, {"issue": issue.get("identifier"), "seen": iso(now())})
+            verdict = None
+            try:
+                verdict, why, facts = await asyncio.to_thread(self.judge_hold, issue, pending, dict(memory))
+                if verdict == "clear":
+                    await asyncio.to_thread(self.resolve_hold, issue, facts)
+            except Failure as err:
+                if verdict != "clear":
+                    self.problem(f"Paperclip: {err}")
+                    continue
+                # Paperclip refused the clear; it's tried again, then left to Justin.
+                memory["tries"] = memory.get("tries", 0) + 1
+                memory["error"] = line(err, 200)
+                log.warning("couldn't clear %s's hold (try %d): %s", issue.get("identifier"), memory["tries"], err)
+                verdict, why = ("needs", f"clearing it failed: {memory['error']}") if memory["tries"] >= CLEAR_TRIES \
+                    else ("waiting", "board-bridge tries again")
+            else:
+                if verdict == "clear":
+                    at = iso(now())
+                    memory["cleared"] = at
+                    verdict, why = "cleared", "board-bridge cleared it"
+                    if issue["id"] in self.state["issues"]:
+                        self.state["issues"][issue["id"]]["cleared"] = at
+                    self.status["cleared"] = ([{"issue": issue.get("identifier"), "run": facts["run"]["id"],
+                                                "seconds": round(facts["seconds"], 1), "at": at}]
+                                              + self.status["cleared"])[:20]
+                    log.info("cleared Paperclip's hold on %s: its run %s did nothing", issue.get("identifier"),
+                             facts["run"]["id"])
+            verdicts[issue["id"]] = {"verdict": verdict, "why": why, "action": key}
+        for key in [k for k in holds if k not in live]:
+            del holds[key]
+        self.verdicts = verdicts
+
+    # Status messages.
+
+    async def report(self):
+        """One status message for each issue a person filed, edited as it
+        moves on, and a new message when Justin is needed (see the top)."""
+        issues = self.state["issues"]
+        at = now()
+        order = sorted(self.tracked.items(), key=lambda kv: (kv[1][0] or {}).get("issueNumber") or 0)
+        for issue_id, (issue, asks) in order:
+            entry = issues.get(issue_id)
+            final = issue is None or issue.get("status") in ("done", "cancelled")
+            if entry is None:
+                if final:
+                    continue  # done before the bridge ever saw it
+                entry = issues[issue_id] = {"ref": {}, "text": {}, "pinged": []}
+            if issue is not None:
+                entry.update(identifier=issue.get("identifier"), title=issue.get("title"))
+            hold = self.verdicts.get(issue_id)
+            phase = phase_of(issue, asks, hold, self.agents)
+            if entry.get("phase") != phase["key"]:
+                entry.update(phase=phase["key"], since=iso(at))
+            text = status_text(entry, issue, phase, at)
+            url = self.link and f"{self.link}/issues/{entry['identifier']}"
+            card = {"token": token_of(f"s:{issue_id}"), "text": text, "brief": None, "status": None, "rows": [],
+                    "url": url, "quiet": True}
+            for channel in self.channels:
+                if channel.trouble() or entry["text"].get(channel.name) == text:
+                    continue
+                ref = entry["ref"].get(channel.name)
+                try:
+                    if ref is None:
+                        entry["ref"][channel.name] = await channel.send(card)
+                    else:
+                        await channel.edit(ref, card)
+                except Exception as err:  # noqa: BLE001 - a channel's trouble shouldn't stop the others
+                    if "message to edit not found" in str(err):
+                        # Deleted in the chat; the next pass sends a new one.
+                        entry["ref"].pop(channel.name, None)
+                        entry["text"].pop(channel.name, None)
+                    self.problem(f"{channel.name}: couldn't update {entry['identifier']}'s status: {line(err, 200)}")
+                    continue
+                entry["text"][channel.name] = text
+            pings = pings_of(issue, asks, hold)
+            for kind, ping in pings:
+                if kind in entry["pinged"]:
+                    continue
+                reached = False
+                for channel in self.channels:
+                    if channel.trouble():
+                        continue
+                    try:
+                        await channel.send({"token": token_of(f"p:{issue_id}:{kind}"), "text": ping, "brief": None,
+                                            "status": None, "rows": [], "url": url})
+                        reached = True
+                    except Exception as err:  # noqa: BLE001
+                        self.problem(f"{channel.name}: couldn't tell Justin {entry['identifier']} needs him: {line(err, 200)}")
+                if reached:
+                    entry["pinged"].append(kind)
+                    log.info("%s", ping)
+            if final and all(entry["text"].get(c.name) == text for c in self.channels) \
+                    and all(kind in entry["pinged"] for kind, _ in pings):
+                del issues[issue_id]
+
+    # Images for a card.
+
+    def images(self, item):
+        """The card's images from Paperclip, as Telegram takes them: up to
+        MAX_IMAGE each and ALBUM_BYTES in all, skipping any bigger."""
+        out, total = [], 0
+        for image in item.get("images") or []:
+            if (image.get("size") or 0) > MAX_IMAGE:
+                continue
+            data, kind = self.paperclip.fetch(f"/api/attachments/{image['id']}/content", MAX_IMAGE)
+            if kind not in PHOTO_TYPES or total + len(data) > ALBUM_BYTES:
+                continue
+            total += len(data)
+            out.append({"name": image.get("name"), "type": kind, "data": data, "caption": image.get("title") or ""})
+        if out:
+            out[0]["caption"] = f"{item['issue']['identifier']} · {out[0]['caption']}".rstrip(" ·")
+        return out
+
+    async def send_album(self, channel, key, entry, fetched):
+        """A card's images, just before the card."""
+        if key not in fetched:
+            try:
+                fetched[key] = await asyncio.to_thread(self.images, entry["item"])
+            except Failure as err:
+                self.problem(f"Paperclip: couldn't read {entry['item']['issue']['identifier']}'s images: {err}")
+                fetched[key] = []
+        if not fetched[key]:
+            return
+        try:
+            refs = await channel.send_album(fetched[key])
+        except Exception as err:  # noqa: BLE001 - the card still goes
+            self.problem(f"{channel.name}: couldn't send {key}'s images: {line(err, 200)}")
+            return
+        entry.setdefault("album", {})[channel.name] = refs
+
     # A pass.
 
     async def edit_copies(self, entry):
@@ -831,6 +1307,7 @@ class Bridge:
             live = None
         async with self.lock:
             if live is not None:
+                fetched = {}
                 for key, item in sorted(live.items(), key=lambda kv: kv[1]["created"]):
                     entry = self.state["items"].get(key)
                     if entry is None:
@@ -845,6 +1322,8 @@ class Bridge:
                         # A channel that's down is said once below, not per item.
                         if channel.name in entry["sent"] or channel.trouble():
                             continue
+                        if item.get("images") and channel.name not in entry.get("album", {}):
+                            await self.send_album(channel, key, entry, fetched)
                         try:
                             ref = await channel.send(self.card(entry))
                         except Exception as err:  # noqa: BLE001
@@ -875,6 +1354,8 @@ class Bridge:
                     await asyncio.to_thread(self.rouse)
                 except Failure as err:
                     self.problem(f"Paperclip: {err}")
+                await self.clear_holds()
+                await self.report()
                 self.save()
             for channel in self.channels:
                 trouble = channel.trouble()
@@ -1001,9 +1482,14 @@ class TelegramApi:
         self.token = token
         self.base = base
 
-    def __call__(self, method, params, timeout=30):
-        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=json.dumps(params).encode(),
-                                     method="POST", headers={"Content-Type": "application/json"})
+    def __call__(self, method, params, timeout=30, files=None):
+        if files:
+            boundary = uuid.uuid4().hex
+            data, kind = form_data(params, files, boundary), f"multipart/form-data; boundary={boundary}"
+        else:
+            data, kind = json.dumps(params).encode(), "application/json"
+        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=data,
+                                     method="POST", headers={"Content-Type": kind})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 answer = json.loads(resp.read())
@@ -1032,7 +1518,9 @@ class Telegram:
         self.error = None
         bridge.state.setdefault("telegram", {}).setdefault("prompts", {})
 
-    async def call(self, method, params, timeout=30):
+    async def call(self, method, params, timeout=30, files=None):
+        if files:
+            return await asyncio.to_thread(self.api, method, params, timeout, files)
         return await asyncio.to_thread(self.api, method, params, timeout)
 
     def markup(self, card):
@@ -1044,8 +1532,34 @@ class Telegram:
     async def send(self, card):
         message = await self.call("sendMessage", {
             "chat_id": self.user, "text": card_text(card, self.LIMIT), "reply_markup": self.markup(card),
-            "link_preview_options": {"is_disabled": True}})
+            "link_preview_options": {"is_disabled": True},
+            # A status message doesn't buzz; only what needs Justin does.
+            **({"disable_notification": True} if card.get("quiet") else {})})
         return [message["chat"]["id"], message["message_id"]]
+
+    async def send_album(self, images):
+        """Images as one album, or one photo, without a buzz: the card after
+        them buzzes. Telegram refuses some as photos, like a full-page
+        screenshot too tall for one, so then they go as files."""
+        for kind in ("photo", "document"):
+            try:
+                if len(images) == 1:
+                    image = images[0]
+                    message = await self.call("sendPhoto" if kind == "photo" else "sendDocument", {
+                        "chat_id": self.user, "caption": trim(image["caption"], 1000), "disable_notification": True},
+                        timeout=120, files={kind: (upload_name(image, 0), image["data"], image["type"])})
+                    return [[message["chat"]["id"], message["message_id"]]]
+                media = [{"type": kind, "media": f"attach://image{n}", "caption": trim(image["caption"], 1000)}
+                         for n, image in enumerate(images)]
+                messages = await self.call("sendMediaGroup", {
+                    "chat_id": self.user, "media": media, "disable_notification": True}, timeout=120,
+                    files={f"image{n}": (upload_name(image, n), image["data"], image["type"])
+                           for n, image in enumerate(images)})
+                return [[m["chat"]["id"], m["message_id"]] for m in messages]
+            except Failure as err:
+                if kind == "document" or "can't reach" in str(err):
+                    raise
+                log.info("Telegram wouldn't take the images as photos (%s), so they go as files", err)
 
     async def edit(self, ref, card):
         try:

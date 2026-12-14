@@ -21,11 +21,23 @@ Paperclip forgot to wake gets its agent woken, once, after a grace period
 and again if Paperclip skips it, and that one with a run going, one its
 agent already ran on, or one waiting on Justin or a person is left alone.
 
+From 2026.1207 the fake also keeps a run, its log, an issue's comments,
+resolving a recovery action and an attachment's content, for Paperclip's
+holds, status messages and a card's images. The tests check that a hold is
+cleared only in the narrow case, waits while a card is pending, and is left
+to Justin when its run wrote a log, left comments, wasn't Paperclip's, ran
+long or isn't the board's to clear; that a status message goes once,
+quietly, is edited as the phase changes, pings once when the issue is ready
+to land or held, and is dropped once done; and that a card's images go
+just before it as an album, through Telegram as photos or as files.
+
 usage: test.py <board-bridge.py>
 """
 import asyncio
 import copy
 import datetime
+import email.parser
+import email.policy
 import importlib.util
 import json
 import logging
@@ -44,6 +56,9 @@ COMPANY = "22222222-2222-4222-8222-222222222222"
 RESEARCHER = "33333333-3333-4333-8333-333333333333"
 REVIEWER = "44444444-4444-4444-8444-444444444444"
 CODEX = "55555555-5555-4555-8555-555555555555"
+DESIGNER = "66666666-6666-4666-8666-666666666666"
+COORDINATOR = "77777777-7777-4777-8777-777777777777"
+JUSTIN = "PvlTULy2DLQ5Az4TV62TC17Ow7faG18f"
 JUSTIN_TG = 1111
 failures = []
 
@@ -68,11 +83,26 @@ class FakePaperclip:
         self.wake_answers = []
         self.calls = []
         self.down = False
+        # Runs by id with their logs, comments by issue, attachments by id.
+        self.run_records = {}
+        self.logs = {}
+        self.comments = {}
+        self.attachments = {}
+        self.resolves = []
+        self.refuse_resolve = None
 
-    def issue(self, n, status="blocked"):
+    def issue(self, n, status="blocked", by_user=False, **extra):
         self.issues[uid(n)] = {"id": uid(n), "identifier": f"LAB-{n}", "title": f"Issue {n}", "status": status,
-                               "assigneeAgentId": RESEARCHER}
+                               "issueNumber": n, "assigneeAgentId": RESEARCHER,
+                               "createdByUserId": JUSTIN if by_user else None, **extra}
         return uid(n)
+
+    def fetch(self, path, limit):
+        self.calls.append(("GET", path, None))
+        if not bb.allowed("GET", path):
+            raise AssertionError(f"the bridge fetched {path}, which isn't in ROUTES")
+        data, kind = self.attachments[path.split("/")[3]]
+        return data, kind
 
     def ask(self, n, issue, kind, payload, **extra):
         self.interactions[uid(n)] = {"id": uid(n), "issueId": issue, "kind": kind, "status": "pending",
@@ -91,7 +121,8 @@ class FakePaperclip:
         if route == "/api/companies":
             return [{"id": uid(99), "issuePrefix": "OTHER"}, {"id": COMPANY, "issuePrefix": "LAB"}]
         if route == f"/api/companies/{COMPANY}/agents":
-            return [{"id": RESEARCHER, "name": "Researcher"}, {"id": REVIEWER, "name": "Reviewer"}, {"id": CODEX, "name": "Codex"}]
+            return [{"id": RESEARCHER, "name": "Researcher"}, {"id": REVIEWER, "name": "Reviewer"}, {"id": CODEX, "name": "Codex"},
+                    {"id": DESIGNER, "name": "Designer"}, {"id": COORDINATOR, "name": "Coordinator"}]
         if route == f"/api/companies/{COMPANY}/heartbeat-runs":
             return list(self.runs)
         if parts[:2] == ["api", "agents"] and parts[3:] == ["wakeup"]:
@@ -99,10 +130,30 @@ class FakePaperclip:
             return self.wake_answers.pop(0) if self.wake_answers else {"id": "w", "status": "queued"}
         if route == f"/api/companies/{COMPANY}/issues":
             statuses = dict(p.split("=") for p in query.split("&"))["status"].split(",")
-            # As Paperclip's list does: no execution state, which only the issue itself has.
-            return [{**i, "executionState": None} for i in self.issues.values() if i["status"] in statuses]
+            # As Paperclip's list does: no execution state, hold or work products,
+            # which only the issue itself has.
+            return [{**{k: v for k, v in i.items() if k not in ("executionBlocker", "workProducts")}, "executionState": None}
+                    for i in self.issues.values() if i["status"] in statuses]
         if parts[:2] == ["api", "issues"] and len(parts) == 3:
-            return copy.deepcopy(self.issues[parts[2]])
+            if parts[2] not in self.issues:
+                raise bb.Failure(f"GET {route}: HTTP 404 Issue not found")
+            # As Paperclip's issue does: no run going, which only the list has.
+            return {k: copy.deepcopy(v) for k, v in self.issues[parts[2]].items() if k != "activeRun"}
+        if parts[:2] == ["api", "heartbeat-runs"]:
+            if len(parts) == 4:
+                return {"runId": parts[2], "store": "local_file", "content": self.logs.get(parts[2], "")}
+            return copy.deepcopy(self.run_records[parts[2]])
+        if parts[:2] == ["api", "issues"] and parts[3] == "comments":
+            assert query == "order=desc&limit=100", query
+            return list(self.comments.get(parts[2], []))
+        if parts[:2] == ["api", "issues"] and parts[3:] == ["recovery-actions", "resolve"]:
+            self.resolves.append((parts[2], copy.deepcopy(body)))
+            if self.refuse_resolve:
+                raise bb.Failure(f"POST {route}: HTTP 409 {self.refuse_resolve}")
+            issue = self.issues[parts[2]]
+            assert body["actionId"] == (issue.get("activeRecoveryAction") or {}).get("id"), body
+            issue.update(status=body["sourceIssueStatus"], executionBlocker=None, activeRecoveryAction=None)
+            return {"ok": True}
         if route == f"/api/companies/{COMPANY}/approvals":
             assert query == "status=pending", query
             return [a for a in self.approvals.values() if a["status"] == "pending"]
@@ -137,14 +188,25 @@ class FakePaperclip:
 class FakeChannel:
     def __init__(self, name):
         self.name = name
-        self.sent, self.edits = [], []
+        self.sent, self.edits, self.albums = [], [], []
+        # What went out, in order, as ("album", n) and ("send", token).
+        self.order = []
         self.down = None
+        self.edit_error = None
 
     async def send(self, card):
         self.sent.append(card)
+        self.order.append(("send", card["token"]))
         return [1, len(self.sent)]
 
+    async def send_album(self, images):
+        self.albums.append(images)
+        self.order.append(("album", len(images)))
+        return [[1, 1000 + len(self.albums)]]
+
     async def edit(self, ref, card):
+        if self.edit_error:
+            raise bb.Failure(f"editMessageText: {self.edit_error}")
         self.edits.append((ref, card))
 
     def trouble(self):
@@ -438,13 +500,26 @@ async def form_tests(tmp):
 class FakeTelegramApi:
     def __init__(self):
         self.calls = []
+        self.uploads = []
         self.next_id = 100
+        # Refuse photos, as Telegram does one too tall for a photo.
+        self.refuse_photos = False
 
-    def __call__(self, method, params, timeout=30):
+    def message(self, params):
+        self.next_id += 1
+        return {"message_id": self.next_id, "chat": {"id": params["chat_id"], "type": "private"}}
+
+    def __call__(self, method, params, timeout=30, files=None):
         self.calls.append((method, copy.deepcopy(params)))
-        if method == "sendMessage":
-            self.next_id += 1
-            return {"message_id": self.next_id, "chat": {"id": params["chat_id"], "type": "private"}}
+        if files is not None:
+            self.uploads.append((method, copy.deepcopy(params), files))
+        photos = method == "sendPhoto" or any(m["type"] == "photo" for m in params.get("media") or [])
+        if self.refuse_photos and photos:
+            raise bb.Failure(f"{method}: Bad Request: PHOTO_INVALID_DIMENSIONS")
+        if method == "sendMediaGroup":
+            return [self.message(params) for _ in params["media"]]
+        if method in ("sendMessage", "sendPhoto", "sendDocument"):
+            return self.message(params)
         return True
 
     def called(self, method):
@@ -536,6 +611,330 @@ async def telegram_tests(tmp):
     except bb.Failure as err:
         check("an unreachable Telegram doesn't carry the token", secret not in str(err))
     server.shutdown()
+
+
+def hold(pc, n, cause=bb.RECONCILE, owner="board", source="automation", seconds=1, log="", comment=False, **extra):
+    """An issue Paperclip holds after it stopped a run of its own: LAB-224's
+    case, a run of the Coordinator's cancelled after a second."""
+    run, action = uid(1000 + n), uid(2000 + n)
+    issue = pc.issue(n, assigneeAgentId=COORDINATOR,
+                     activeRecoveryAction={"id": action, "ownerType": owner, "status": "active", "cause": cause},
+                     executionBlocker={"recoveryActionId": action, "runId": run, "agentId": COORDINATOR, "cause": cause,
+                                       "runStatus": "cancelled"}, **extra)
+    began = datetime.datetime(2026, 12, 14, 0, 54, 50, tzinfo=datetime.timezone.utc)
+    pc.run_records[run] = {"id": run, "issueId": issue, "agentId": COORDINATOR, "invocationSource": source,
+                           "status": "cancelled", "errorCode": "legacy_disposition_repair_suppressed",
+                           "createdAt": bb.iso(began), "startedAt": bb.iso(began),
+                           "finishedAt": bb.iso(began + datetime.timedelta(seconds=seconds)),
+                           "lastOutputBytes": len(log) or None}
+    pc.logs[run] = log
+    if comment:
+        pc.comments[issue] = [{"id": "c1", "createdByRunId": run, "body": "Starting on it"}]
+    return issue, run, action
+
+
+def folder(tmp, name):
+    path = pathlib.Path(tmp) / name
+    path.mkdir()
+    return path
+
+
+def texts(channel, token):
+    """Every text a status message has shown, in order."""
+    return [c["text"] for c in channel.sent if c["token"] == token] + [c["text"] for _, c in channel.edits if c["token"] == token]
+
+
+def pings(channel):
+    return [c["text"] for c in channel.sent if not c.get("quiet") and c["token"].startswith(tuple("0123456789abcdef"))
+            and ("is held" in c["text"] or "ready to land" in c["text"])]
+
+
+async def hold_tests(tmp):
+    pc = FakePaperclip()
+    quick, run, action = hold(pc, 60, by_user=True)
+    card = pc.ask(1, quick, "request_confirmation", {"version": 1, "prompt": "Approve the plan?"}, title="Approve the plan")
+    hold(pc, 61, log='{"chunk":"[paperclip] starting"}\n', by_user=True)
+    hold(pc, 62, comment=True)
+    hold(pc, 63, source="assignment")
+    hold(pc, 64, seconds=45)
+    hold(pc, 65, cause="native_workspace_sync_out_unrecoverable")
+    hold(pc, 66, owner="agent")
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    check("a hold isn't cleared while a card waits on its issue, nor any that isn't the narrow case", pc.resolves == [])
+    why = {pc.issues[i]["identifier"]: (v["verdict"], v["why"]) for i, v in bridge.verdicts.items()}
+    check("  ...the one with a card waits for the answer", why["LAB-60"] == ("waiting", "the card is answered"))
+    check("  ...and the rest are left to Justin, saying why", why["LAB-61"] == ("needs", "the run it stopped wrote a log")
+          and why["LAB-62"] == ("needs", "the run it stopped left comments")
+          and why["LAB-63"] == ("needs", "the run it stopped was started by assignment, not Paperclip")
+          and why["LAB-64"] == ("needs", "the run it stopped went on for 45 s")
+          and why["LAB-65"] == ("needs", "Paperclip holds it for native_workspace_sync_out_unrecoverable")
+          and why["LAB-66"] == ("needs", "its recovery action isn't one the board can clear"))
+    status = texts(tg, bb.token_of(f"s:{quick}"))[-1]
+    check("the held issue's status message says the card comes first, then the bridge clears the hold",
+          "Now: Waiting on you: Approve the plan" in status
+          and "Next: board-bridge clears Paperclip's hold and Researcher carries on once you answer" in status)
+    check("a held issue a person filed pings once that it needs Justin, and why",
+          pings(tg) == ["LAB-61 is held and needs you: the run it stopped wrote a log."])
+    check("  ...and its status message says so too",
+          "Now: Held by Paperclip\nNext: needs you: the run it stopped wrote a log" in texts(tg, bb.token_of(f"s:{uid(61)}"))[-1])
+
+    pc.interactions[card]["status"] = "accepted"
+    await bridge.pass_once()
+    body = pc.resolves[0][1] if len(pc.resolves) == 1 else {}
+    evidence = body.get("executionReconciliation", {}).pop("outcomeEvidence", "")
+    check("once the card is answered, the hold is resolved as restored, back to todo, the run stopped and nothing done",
+          [i for i, _ in pc.resolves] == [quick] and body == {
+              "actionId": action, "outcome": "restored", "sourceIssueStatus": "todo",
+              "executionReconciliation": {"runId": run, "providerStopped": True, "actionOutcome": "not_performed"},
+              "resolutionNote": "Cleared by board-bridge: the run Paperclip stopped did nothing, so the work carries on."})
+    check("  ...with the run's facts as evidence",
+          evidence == f"board-bridge checked run {run}: Paperclip started it itself (automation), it ran 1.0 s and ended "
+                      "cancelled (legacy_disposition_repair_suppressed), its log is empty, and it left no comments on LAB-60. "
+                      "It did nothing, so there's nothing to reconcile.")
+    status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
+    check("status.json records the clear", [(c["issue"], c["run"], c["seconds"]) for c in status["cleared"]] == [("LAB-60", run, 1.0)])
+    check("the status message says board-bridge cleared it",
+          "board-bridge cleared that at " in texts(tg, bb.token_of(f"s:{quick}"))[-1])
+    await bridge.pass_once()
+    check("a hold is cleared once, and pings don't repeat",
+          len(pc.resolves) == 1 and pings(tg) == ["LAB-61 is held and needs you: the run it stopped wrote a log."])
+    check("  ...and once it's gone the message moves on, keeping the note",
+          texts(tg, bb.token_of(f"s:{quick}"))[-1].split("\n")[1].startswith("Now: Waiting for Coordinator to start, since ")
+          and "board-bridge cleared that at" in texts(tg, bb.token_of(f"s:{quick}"))[-1])
+    check("  ...and the holds that went are forgotten", set(bridge.state["holds"]) == {uid(2000 + n) for n in range(61, 67)})
+    check("every call clearing holds made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
+
+    # Paperclip refusing the clear: tried again, then left to Justin.
+    pc = FakePaperclip()
+    stuck, _, _ = hold(pc, 67, by_user=True)
+    pc.refuse_resolve = "Active recovery action not found"
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, folder(tmp, "refused"), "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    for _ in range(4):
+        await bridge.pass_once()
+    check("a clear Paperclip refuses is tried three times, then left to Justin",
+          len(pc.resolves) == 3 and bridge.verdicts[stuck]["verdict"] == "needs" and not bridge.errors
+          and pings(tg) == ["LAB-67 is held and needs you: clearing it failed: POST "
+                            f"/api/issues/{stuck}/recovery-actions/resolve: HTTP 409 Active recovery action not found."])
+
+
+async def status_tests(tmp):
+    pc = FakePaperclip()
+    policy = {"stages": [{"id": "s1", "type": "review", "participants": [{"type": "agent", "agentId": DESIGNER}]},
+                         {"id": "s2", "type": "review", "participants": [{"type": "agent", "agentId": REVIEWER}]}]}
+    filed = pc.issue(70, status="todo", by_user=True, title="Build the site", workMode="planning",
+                     assigneeAgentId=COORDINATOR, executionPolicy=policy)
+    pc.issue(71, status="todo")
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    token = bb.token_of(f"s:{filed}")
+    check("an issue a person filed gets one status message, quietly, with a link and no buttons; an agent's gets none",
+          [c["token"] for c in tg.sent] == [token] and tg.sent[0]["quiet"] and tg.sent[0]["rows"] == []
+          and tg.sent[0]["url"] == "https://paperclip.example/LAB/issues/LAB-70")
+    first = tg.sent[0]["text"]
+    check("it has the title, what's happening now and since when, and what's next",
+          first.startswith("LAB-70 · Build the site\nNow: Planning: Coordinator, since ")
+          and first.endswith(" UTC\nNext: you confirm the plan, then it's built"))
+    await bridge.pass_once()
+    check("a pass with nothing new sends and edits nothing", len(tg.sent) == 1 and tg.edits == [])
+
+    asked = pc.ask(5, filed, "request_confirmation", {"version": 1, "prompt": "Approve the plan?"}, title="Approve the plan")
+    await bridge.pass_once()
+    check("a card shows as waiting on Justin, in the same message",
+          texts(tg, token)[-1].split("\n")[1:] == ["Now: Waiting on you: Approve the plan",
+                                                    "Next: Researcher carries on once you answer"]
+          and len([c for c in tg.sent if c["token"] == token]) == 1)
+    pc.interactions[asked]["status"] = "accepted"
+
+    pc.issues[filed].update(workMode="standard", assigneeAgentId=CODEX)
+    await bridge.pass_once()
+    check("a todo with nothing running yet waits for its agent to start",
+          texts(tg, token)[-1].split("\n")[1].startswith("Now: Waiting for Codex to start, since "))
+    pc.issues[filed].update(status="in_progress", activeRun={"id": "r1", "status": "running", "agentId": CODEX})
+    await bridge.pass_once()
+    building = texts(tg, token)[-1]
+    check("building says who and since when, and the reviews to come",
+          building.split("\n")[1].startswith("Now: Building: Codex, since ")
+          and building.split("\n")[2] == "Next: design review by Designer, then code review by Reviewer, then it's done")
+    edits = len(tg.edits)
+    await bridge.pass_once()
+    check("  ...and isn't edited again while it's the same", len(tg.edits) == edits)
+
+    pc.issues[filed]["workProducts"] = [{"type": "pull_request", "url": "https://github.com/x/y/pull/3",
+                                         "status": "ready_for_review", "isPrimary": True}]
+    await bridge.pass_once()
+    check("the PR shows once there is one",
+          texts(tg, token)[-1].split("\n")[2:] == [
+              "Next: design review by Designer, then code review by Reviewer, then it's ready for you to land PR 3",
+              "PR 3: https://github.com/x/y/pull/3"])
+
+    tg.edit_error = "Bad Request: message to edit not found"
+    pc.issues[filed]["title"] = "Build the site, with a roadmap"
+    await bridge.pass_once()
+    tg.edit_error = None
+    await bridge.pass_once()
+    check("a status message deleted in the chat is sent again, quietly",
+          [c["quiet"] for c in tg.sent if c["token"] == token] == [True, True]
+          and texts(tg, token)[1].startswith("LAB-70 · Build the site, with a roadmap\n"))
+
+    again = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    tg2 = FakeChannel("Telegram")
+    again.channels = [tg2]
+    await again.pass_once()
+    check("after a restart the message isn't sent again", tg2.sent == [] and tg2.edits == [])
+
+    pc.issues[filed].update(status="in_review", activeRun=None, executionState={
+        "status": "pending", "currentStageId": "s1", "currentStageType": "review",
+        "currentParticipant": {"type": "agent", "agentId": DESIGNER}})
+    await again.pass_once()
+    review = texts(tg2, token)[-1].split("\n")
+    check("a design review names the Designer, and what's after it",
+          review[1].startswith("Now: In design review by Designer, since ")
+          and review[2] == "Next: code review by Reviewer, then it's ready for you to land PR 3")
+    pc.issues[filed]["executionState"].update(currentStageId="s2", currentParticipant={"type": "agent", "agentId": REVIEWER})
+    await again.pass_once()
+    review = texts(tg2, token)[-1].split("\n")
+    check("a code review names its reviewer", review[1].startswith("Now: In code review by Reviewer, since ")
+          and review[2] == "Next: it's ready for you to land PR 3")
+
+    pc.issues[filed].update(status="done", executionState={"status": "completed"})
+    await again.pass_once()
+    check("done is the last edit, and a new message that buzzes says it's ready to land, with the link",
+          texts(tg2, token)[-1].split("\n")[1:3] == ["Now: Done", "Next: you land PR 3"]
+          and pings(tg2) == ["LAB-70 is ready to land: PR 3 https://github.com/x/y/pull/3"]
+          and tg2.sent[-1]["url"] == "https://paperclip.example/LAB/issues/LAB-70")
+    check("  ...and then the issue is dropped", filed not in again.state["issues"])
+    sent, edits = len(tg2.sent), len(tg2.edits)
+    await again.pass_once()
+    check("  ...so nothing more goes for it", len(tg2.sent) == sent and len(tg2.edits) == edits)
+
+    gone = pc.issue(72, status="todo", by_user=True)
+    dropped = pc.issue(73, status="in_progress", by_user=True)
+    await again.pass_once()
+    pc.issues[gone]["status"] = "cancelled"
+    del pc.issues[dropped]
+    await again.pass_once()
+    check("a cancelled issue says so, without a ping, and is dropped",
+          texts(tg2, bb.token_of(f"s:{gone}"))[-1].split("\n")[1] == "Now: Cancelled" and len(pings(tg2)) == 1
+          and gone not in again.state["issues"])
+    check("one deleted from Paperclip says it's gone, and is dropped",
+          texts(tg2, bb.token_of(f"s:{dropped}"))[-1].split("\n")[1] == "Now: Gone from Paperclip"
+          and dropped not in again.state["issues"])
+    status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
+    check("status.json lists the issues being followed", status["issues"] == [])
+    check("every call the status messages made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
+
+
+def shot(pc, n, title, run, kind="image/png"):
+    attachment = uid(4000 + n)
+    pc.attachments[attachment] = (f"image {n}".encode(), kind)
+    return {"type": "artifact", "createdByRunId": run, "title": title, "createdAt": f"2026-12-14T01:18:{n:02d}Z",
+            "metadata": {"attachmentId": attachment, "contentType": kind, "byteSize": 7,
+                         "originalFilename": f"shot {n}.png"}}
+
+
+async def album_tests(tmp):
+    pc = FakePaperclip()
+    issue = pc.issue(80, status="in_progress")
+    run, other = uid(3080), uid(3081)
+    pc.issues[issue]["workProducts"] = [
+        shot(pc, 2, "Home at 1440 px", run), shot(pc, 1, "Home at 390 px", run), shot(pc, 3, "From another run", other),
+        shot(pc, 4, "Notes", run, kind="application/pdf"), shot(pc, 5, "Logo", run, kind="image/svg+xml"),
+        {"type": "pull_request", "url": "https://github.com/x/y/pull/4", "createdByRunId": run}]
+    card = pc.ask(1, issue, "ask_user_questions", question("Which direction?"), sourceRunId=run)
+    plain = pc.ask(2, issue, "request_confirmation", {"version": 1, "prompt": "Go on?"}, sourceRunId=uid(3082))
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    check("a card whose run attached images gets them just before it, as one album, oldest first",
+          tg.order == [("album", 2), ("send", bb.token_of(f"i:{card}")), ("send", bb.token_of(f"i:{plain}"))]
+          and [i["data"] for i in tg.albums[0]] == [b"image 1", b"image 2"])
+    check("  ...captioned with the issue and each image's title",
+          [i["caption"] for i in tg.albums[0]] == ["LAB-80 · Home at 390 px", "Home at 1440 px"])
+    check("  ...leaving out another run's, and what Telegram can't show as a photo",
+          all(i["type"] == "image/png" for i in tg.albums[0]))
+    await bridge.pass_once()
+    check("the album goes once", len(tg.albums) == 1)
+    check("every call for the album is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls)
+          and ("GET", f"/api/attachments/{uid(4001)}/content", None) in pc.calls)
+
+    # Through Telegram: one silent album, or one photo, uploaded with the call.
+    api = FakeTelegramApi()
+    telegram = bb.Telegram(api, str(JUSTIN_TG), bb.Bridge(FakePaperclip(), folder(tmp, "tg")))
+    images = [{"name": "home 390.png", "type": "image/png", "data": b"a", "caption": "LAB-80 · Home"},
+              {"name": None, "type": "image/jpeg", "data": b"b", "caption": "Wide"}]
+    refs = await telegram.send_album(images)
+    method, params, files = api.uploads[-1]
+    check("Telegram gets the images as one album that doesn't buzz, uploaded with it",
+          method == "sendMediaGroup" and params["disable_notification"] is True and len(refs) == 2
+          and [(m["type"], m["media"], m["caption"]) for m in params["media"]]
+          == [("photo", "attach://image0", "LAB-80 · Home"), ("photo", "attach://image1", "Wide")]
+          and files == {"image0": ("home_390.png", b"a", "image/png"), "image1": ("image-2.jpeg", b"b", "image/jpeg")})
+    await telegram.send_album(images[:1])
+    method, params, files = api.uploads[-1]
+    check("one image goes as a photo", method == "sendPhoto" and set(files) == {"photo"} and params["caption"] == "LAB-80 · Home")
+    api.refuse_photos = True
+    await telegram.send_album(images)
+    check("images Telegram won't take as photos go as files",
+          [(m, [x["type"] for x in p["media"]]) for m, p, _ in api.uploads[-2:]]
+          == [("sendMediaGroup", ["photo", "photo"]), ("sendMediaGroup", ["document", "document"])])
+    await telegram.send({"token": "s1", "text": "LAB-80", "brief": None, "status": None, "rows": [], "url": None, "quiet": True})
+    await telegram.send({"token": "p1", "text": "LAB-80 is ready to land", "brief": None, "status": None, "rows": [], "url": None})
+    sends = api.called("sendMessage")
+    check("a status message is sent without a buzz, a ping with one",
+          sends[-2]["disable_notification"] is True and "disable_notification" not in sends[-1])
+
+    # The real client: a multipart upload any server can read.
+    got = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            got["type"] = self.headers["Content-Type"]
+            got["body"] = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = json.dumps({"ok": True, "result": [{"message_id": 9, "chat": {"id": JUSTIN_TG}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    bb.TelegramApi("123:abc", f"http://127.0.0.1:{server.server_port}")(
+        "sendMediaGroup", {"chat_id": JUSTIN_TG, "media": [{"type": "photo", "media": "attach://image0"}],
+                           "disable_notification": True}, files={"image0": ("a.png", b"\x89PNG", "image/png")})
+    server.shutdown()
+    message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+        b"Content-Type: " + got["type"].encode() + b"\r\n\r\n" + got["body"])
+    parts = {part.get_param("name", header="content-disposition"): part for part in message.iter_parts()}
+    check("the real client sends multipart form data with the fields and the file",
+          got["type"].startswith("multipart/form-data; boundary=") and parts["chat_id"].get_content() == str(JUSTIN_TG)
+          and json.loads(parts["media"].get_content()) == [{"type": "photo", "media": "attach://image0"}]
+          and parts["disable_notification"].get_content() == "true"
+          and parts["image0"].get_filename() == "a.png" and parts["image0"].get_content_type() == "image/png"
+          and parts["image0"].get_content() == b"\x89PNG")
+
+
+def routes_tests():
+    a, b = uid(1), uid(2)
+    for method, path in [("GET", f"/api/heartbeat-runs/{a}"), ("GET", f"/api/heartbeat-runs/{a}/log"),
+                         ("GET", f"/api/issues/{a}/comments?order=desc&limit=100"),
+                         ("POST", f"/api/issues/{a}/recovery-actions/resolve"), ("GET", f"/api/attachments/{a}/content")]:
+        check(f"ROUTES allows {method} {path.split('?')[0]}", bb.allowed(method, path))
+    for method, path in [("POST", f"/api/issues/{a}/recovery-actions/confirm-owner-gone"),
+                         ("POST", f"/api/issues/{a}/comments"), ("DELETE", f"/api/attachments/{a}"),
+                         ("GET", f"/api/heartbeat-runs/{a}/provider-trace"), ("POST", f"/api/heartbeat-runs/{a}/cancel"),
+                         ("GET", f"/api/attachments/{a}/content/../../{b}")]:
+        check(f"ROUTES refuses {method} {path}", not bb.allowed(method, path))
 
 
 async def nudge_tests(tmp):
@@ -681,6 +1080,13 @@ def main():
         run(nudge_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(telegram_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(hold_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(status_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(album_tests(tmp))
+    routes_tests()
     if failures:
         sys.exit(f"{len(failures)} failed")
     print("all passed")

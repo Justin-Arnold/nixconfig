@@ -19,7 +19,8 @@ a consumer. Who wants what is in targets():
 - agent-watch: questions, confirmations and approvals coming and going,
   issues created or changed, runs that finished, agents' status;
 - board-bridge: questions, confirmations and approvals coming and going,
-  and runs that finished;
+  issues created or changed, and runs that start or finish, for the status
+  message of each issue and Paperclip's holds;
 - agent-costs-<name>: each finished run of that agent;
 - lane-fallback: runs that failed.
 
@@ -52,6 +53,7 @@ log = logging.getLogger("paperclip-events")
 INTERACTIONS = "issue.thread_interaction_"  # created, answered, accepted, rejected, expired, ...
 APPROVALS = "approval."  # created, approved, rejected, revision_requested, resubmitted, ...
 ISSUE_STATE = frozenset({"issue.created", "issue.updated", "issue.deleted", "issue.released", "issue.checked_out"})
+ISSUE_NEWS = frozenset({"issue.created", "issue.updated"})
 
 # How long to wait before connecting again, doubling up to the last.
 BACKOFF = (1, 2, 4, 8, 15, 30, 60)
@@ -89,11 +91,17 @@ def targets(event, agents):
             found |= {"agent-watch", "board-bridge"}
         if action in ISSUE_STATE:
             found.add("agent-watch")
+        if action in ISSUE_NEWS:
+            # An issue's status message says what phase it's in.
+            found.add("board-bridge")
     elif kind == "heartbeat.run.status":
-        # A run's status changes several times; only its end matters here.
-        if payload.get("finishedAt"):
-            # A run's end can leave a review its wake never came for
-            # (board-bridge.py says why).
+        if not payload.get("finishedAt"):
+            # A run starting moves an issue's status message on to building
+            # or review. The rest only care how it ends.
+            found.add("board-bridge")
+        else:
+            # A run's end can leave a review its wake never came for, or a
+            # hold Paperclip put on its issue (board-bridge.py says why).
             found |= {"agent-watch", "board-bridge"}
             # A failed run may have run out of its plan (./lane-fallback.nix).
             if payload.get("status") == "failed":

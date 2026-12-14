@@ -35,6 +35,9 @@ let
   classes = table.classes;
   names = lib.attrNames classes;
   reviewed = c: c.review or true;
+  # A class can name a design reviewer, whose stage comes before the code
+  # review's.
+  designOf = c: c.design or null;
   lanes = lib.concatMap (c: c.lanes) (lib.attrValues classes);
   writers = lib.unique (lib.concatMap (c: map (l: l.agent) c.lanes) (lib.filter reviewed (lib.attrValues classes)));
   reviewerOf = writer:
@@ -61,7 +64,14 @@ let
       (lib.filter (w: reviewerOf w != null && !(known (reviewerOf w))) writers)
     ++ map (w: "${w} and its reviewer, ${reviewerOf w}, are both ${familyOfAgent w}")
       (lib.filter (w: reviewerOf w != null && known (reviewerOf w)
-        && familyOfAgent (reviewerOf w) == familyOfAgent w) writers);
+        && familyOfAgent (reviewerOf w) == familyOfAgent w) writers)
+    ++ lib.concatMap (name:
+      let c = classes.${name}; d = designOf c; in
+      lib.optional (d != null && !(known d)) "class ${name}'s design reviewer, ${d}, isn't an agent in paperclip-spec.json"
+      ++ lib.optional (d != null && !(reviewed c)) "class ${name} has a design reviewer but no review stage"
+      ++ lib.optional (d != null && lib.elem d (map (l: l.agent) c.lanes))
+        "class ${name}'s design reviewer, ${d}, is also one of its lanes"
+    ) names;
 
   laneLine = i: lane:
     let o = override lane; in
@@ -69,7 +79,8 @@ let
     + (if o == null then "at its own effort, no override" else "at ${lane.effort} effort: `${builtins.toJSON o}`");
   classBlock = name:
     let c = classes.${name}; in
-    "- `${name}`: ${c.when}" + lib.optionalString (!(reviewed c)) " No review stage." + "\n"
+    "- `${name}`: ${c.when}" + lib.optionalString (!(reviewed c)) " No review stage."
+    + lib.optionalString (designOf c != null) " Design review by ${designOf c}, then code review." + "\n"
     + lib.concatStringsSep "\n" (lib.imap0 laneLine c.lanes);
 in
 {
@@ -93,7 +104,9 @@ in
        gives the agent its own worktree there. Issues for the Hermes agents
        go in no project.
     4. Unless the class says no review stage, give the issue a review stage
-       with the reviewer the writer has below.
+       with the reviewer the writer has below. A class with a design review
+       gets two stages in one list, the design reviewer's first, so the look
+       passes before the code is read.
 
     If an agent's plan runs out partway, lane-fallback moves the issue to the
     class's next lane on its own and says so on the issue; you don't move it.
@@ -111,6 +124,7 @@ in
     classes = lib.mapAttrs (name: c: {
       repo = c.repo or null;
       review = reviewed c;
+      design = designOf c;
       lanes = map (lane: {
         inherit (lane) agent;
         harness = isHarness lane.agent;

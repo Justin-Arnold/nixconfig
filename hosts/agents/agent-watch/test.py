@@ -4,8 +4,9 @@
 Two passes over a Paperclip with something wrong of every kind, then a third
 after most of it is fixed, and one with Paperclip failing. Checks which
 alerts are raised and cleared, that repeats are identical so the forwarder
-stays quiet, that questions for the board and issues blocked on it link to
-Paperclip, and that Kuma only hears about passes that worked.
+stays quiet, that questions for the board, issues blocked on it and issues
+Paperclip holds link to Paperclip, that a hold is only looked for where one
+can sit, and that Kuma only hears about passes that worked.
 
 usage: test.py <agent-watch.py>
 """
@@ -80,6 +81,20 @@ class Fake:
             issue(7, "blocked", 5, unblock={"owner": {"agentId": "a1"}, "action": "Wait for LAB-3"}),
             issue(8, "in_review", 5),
         ]
+        # Paperclip's holds: LAB-10 after a run it stopped, LAB-11 has a run
+        # going so isn't looked at, and LAB-12 has a recovery action for another
+        # cause. The issue list leaves the hold out; only the issue has it.
+        self.asking += [
+            issue(10, "blocked", 5, title="Build the landing site"),
+            issue(11, "todo", 5, active=True),
+            {**issue(12, "in_progress", 5), "activeRecoveryAction": {"id": "ra12", "ownerType": "board"}},
+        ]
+        self.details = {
+            "i10": {"id": "i10", "executionBlocker": {"cause": "legacy_execution_requires_reconciliation",
+                                                      "recoveryActionId": "ra10", "runId": "r10"}},
+            "i11": {"id": "i11", "executionBlocker": {"cause": "legacy_execution_requires_reconciliation"}},
+            "i12": {"id": "i12", "executionBlocker": {"cause": "native_workspace_sync_out_unrecoverable"}},
+        }
         self.interactions = {
             "i6": [ask("x1", prompt="Which bar replaces hyprpanel?", minutes=10),
                    ask("x2", prompt="And pnpm?", minutes=2), ask("x0", status="answered", minutes=30)],
@@ -137,6 +152,9 @@ class Fake:
             return 200, self.issues
         if path.startswith("/api/issues/") and path.endswith("/interactions"):
             return 200, self.interactions.get(path.split("/")[3], [])
+        if path.startswith("/api/issues/") and path.count("/") == 3:
+            iid = path.split("/")[3]
+            return 200, self.details.get(iid) or {"id": iid, "executionBlocker": None}
         if path == f"{base}/approvals":
             assert query["status"] == ["pending"], query
             return 200, [a for a in self.approvals if a["status"] == "pending"]
@@ -243,7 +261,7 @@ check("raises exactly what's wrong", raised == {
     ("paperclip/engineer", "RunFailed"), ("paperclip/researcher", "RunFailed"), ("paperclip/LAB-1", "IssueStuck"),
     ("paperclip/approval-ap123456", "ApprovalWaiting"), ("paperclip/LAB-4", "MarkedChange"),
     ("paperclip/budget-b1234567", "BudgetWarning"), ("paperclip/LAB-5", "WaitingOnYou"),
-    ("paperclip/LAB-6", "WaitingOnYou")})
+    ("paperclip/LAB-6", "WaitingOnYou"), ("paperclip/LAB-10", "HeldByPaperclip"), ("paperclip/LAB-12", "HeldByPaperclip")})
 check("clears its own alert that no longer holds",
       sent.get(("paperclip/LAB-9", "IssueStuck"), {}).get("severity") == "cleared")
 check("leaves other origins' alerts alone", ("SVC / gitea", "http") not in sent)
@@ -263,6 +281,17 @@ check("links the issue", asks.get("attributes") == {"notificationTitle": "Paperc
                                                      "url": "https://paperclip.example/LAB/issues/LAB-6"})
 check("names what an issue blocked on the board needs", sent.get(("paperclip/LAB-5", "WaitingOnYou"), {}).get("text")
       == "LAB-5 waits on you: Pick hyprpanel's replacement")
+held = sent.get(("paperclip/LAB-10", "HeldByPaperclip"), {})
+check("says an issue is held by Paperclip after a run it stopped, and who clears it",
+      held.get("text") == "LAB-10 is held by Paperclip after a run it stopped. board-bridge clears it if that run did "
+                          "nothing; otherwise it needs you." and held.get("severity") == "warning")
+check("links the held issue", held.get("attributes") == {"notificationTitle": "Paperclip: LAB-10 is held",
+                                                          "url": "https://paperclip.example/LAB/issues/LAB-10"})
+check("a hold for another cause needs you", sent.get(("paperclip/LAB-12", "HeldByPaperclip"), {}).get("text")
+      == "LAB-12 is held by Paperclip (native_workspace_sync_out_unrecoverable). It needs you.")
+check("an issue with a run going isn't read for a hold, nor one in review",
+      ("GET", "/api/issues/i11") not in fake.requests and ("GET", "/api/issues/i8") not in fake.requests
+      and ("GET", "/api/issues/i10") in fake.requests)
 check("reports to Kuma", fake.pushes == ["up"])
 check("only reads Paperclip", all(m == "GET" for m, p in fake.requests if p.startswith("/api/")))
 
@@ -277,14 +306,18 @@ fake.issues[0]["activeRun"] = {"id": "r9", "status": "running"}
 for interaction in fake.interactions["i6"]:
     interaction["status"] = "answered"
 fake.asking[0].update(status="in_progress", unblockDescriptor=None)
+fake.details["i10"]["executionBlocker"] = None
 code, sent = watch()
-check("clears what was fixed, and questions once answered", code == 0 and {k for k, p in sent.items() if p["severity"] == "cleared"} == {
-    ("paperclip/engineer", "RunFailed"), ("paperclip/approval-ap123456", "ApprovalWaiting"), ("paperclip/LAB-1", "IssueStuck"),
-    ("paperclip/LAB-5", "WaitingOnYou"), ("paperclip/LAB-6", "WaitingOnYou")})
+check("clears what was fixed, questions once answered, and a hold once it's gone",
+      code == 0 and {k for k, p in sent.items() if p["severity"] == "cleared"} == {
+          ("paperclip/engineer", "RunFailed"), ("paperclip/approval-ap123456", "ApprovalWaiting"),
+          ("paperclip/LAB-1", "IssueStuck"), ("paperclip/LAB-5", "WaitingOnYou"), ("paperclip/LAB-6", "WaitingOnYou"),
+          ("paperclip/LAB-10", "HeldByPaperclip")})
 check("keeps what still holds, and an issue answered but never woken is stuck",
       {k for k, p in sent.items() if p["severity"] != "cleared"} == {
           ("paperclip/researcher", "RunFailed"), ("paperclip/LAB-4", "MarkedChange"),
-          ("paperclip/budget-b1234567", "BudgetWarning"), ("paperclip/LAB-6", "IssueStuck")})
+          ("paperclip/budget-b1234567", "BudgetWarning"), ("paperclip/LAB-6", "IssueStuck"),
+          ("paperclip/LAB-12", "HeldByPaperclip")})
 
 fake.kuma_broken = True
 code, sent = watch()

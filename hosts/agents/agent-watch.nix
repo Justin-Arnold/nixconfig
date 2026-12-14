@@ -1,8 +1,9 @@
 # agent-watch: a read-only pass over Paperclip, within seconds of a change
 # there (./paperclip-events.nix starts it) and every five minutes anyway, that
 # raises and clears Alerta alerts for agents whose last run failed, issues
-# stuck in progress, approvals and questions waiting on the board, open
-# issues labelled change or sensitive, and budgets past their warning level,
+# stuck in progress, approvals and questions waiting on the board, issues
+# Paperclip holds after a run it stopped, open issues labelled change or
+# sensitive, and budgets past their warning level,
 # and, from what agent-costs writes, Claude spend nearing the month's credit
 # and Claude or Jev refusing an agent for credits, from their status files,
 # board-bridge, paperclip-events, lab-health or the vault's mirror to forge

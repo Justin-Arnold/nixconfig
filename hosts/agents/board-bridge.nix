@@ -1,7 +1,9 @@
 # board-bridge: what waits on the board in Paperclip (questions,
 # confirmations and approvals) goes to Justin as Telegram DMs, and a tap
-# answers it in Paperclip as him, which wakes the agent that asked. See
-# board-bridge/board-bridge.py.
+# answers it in Paperclip as him, which wakes the agent that asked. Each
+# issue he filed also gets a status message, edited as it moves on, and the
+# bridge clears Paperclip's own holds when the run it stopped did nothing.
+# See board-bridge/board-bridge.py.
 #
 # Discord was a second channel until 2026-12-02, when Justin retired it:
 # Telegram's notifications come sooner.

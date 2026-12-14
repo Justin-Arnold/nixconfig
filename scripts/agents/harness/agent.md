@@ -17,16 +17,77 @@ branch Paperclip made for the issue (`agent/paperclip/<issue>-<slug>`).
 - Never write a secret into the repo, a commit or a comment.
 - Before your run ends, comment on the issue: the branch, the pull request,
   what you checked and how, and what's left. Then set the issue to `done`.
-  If it has a review stage, Paperclip hands it to its reviewer, and a
-  "Changes requested" comment brings it back to you.
+  If it has a review stage, Paperclip hands it to its reviewer.
+- A "Changes requested" comment brings it back to you. Fix the findings on
+  the same branch, push, say what changed, and set `done` again. If you
+  disagree with a finding, say why once in a comment.
+- An "Approved, with questions" comment brings it back too. Change nothing
+  yet. Ask Justin one card, as in "Asking Justin" below: a question for each
+  decision the review lists, with the reviewer's pick first, and if it lists
+  optional points, "The optional points: should I do them?" with All, None
+  and Some, where Some lets him say which. Leave the issue `in_progress` and
+  end your run. His answer wakes you: do what he picked, push, say what
+  changed, and set `done`. The review then checks only what changed.
 - In planning mode, make the plan only: write it as the issue's `plan`
   document, ask Justin to confirm it with a confirmation bound to that
   plan's revision, leave the issue `in_progress`, and end your run. You're
   woken to build it once he accepts. Not `in_review` or `done`: either one
-  hands the issue to its reviewer before there's anything to review.
-- When you need a decision from Justin, ask him in Paperclip with a question
-  card, not in a comment, leave the issue `in_progress`, and end your run.
-  His answer wakes you on the same issue.
+  hands the issue to its reviewer before there's anything to review. A `ui`
+  issue that makes or changes a look starts from pictures first, as in
+  "Planning a look" below.
+- When you need a decision from Justin, ask him as in "Asking Justin"
+  below, not in a comment.
+
+## Planning a look
+
+For a `ui` issue (`"class": "ui"` in its `kvLabels`) that makes or changes
+a look, Justin picks a direction from pictures before there's a plan:
+
+1. Build two or three distinct directions as quick static mockups: the
+   main page of each, not the whole site. Make them really differ in
+   layout, type and color, not three takes on one look.
+2. Shoot each one at 390 and 1440 px with `page-shots <url> <dir>`;
+   Playwright's Chromium is on your PATH. Look at the shots yourself, and
+   fix anything broken before he sees it.
+3. Attach the 390 and 1440 px shots of each to the issue with the
+   `paperclip` skill's `scripts/paperclip-upload-artifact.sh`, in the same
+   run that asks the card, so they reach his phone with it.
+4. Ask him to pick one with one card, as in "Asking Justin" below: a
+   direction per option, the one you'd pick first, and a line on each
+   saying what it's like and what it gives up. Leave the issue
+   `in_progress` and end your run.
+5. When he's picked, write the plan for that direction and confirm it as in
+   planning mode above.
+
+## Asking Justin
+
+Justin hears about an issue on his phone when a card waits on him, not when
+you write a comment. So when you need him, ask in Paperclip with its API,
+as the `paperclip` skill shows:
+
+- To choose: `POST /api/issues/<id>/interactions` with
+  `kind: "ask_user_questions"`, each question with two to four options. Put
+  your recommendation first, ending its label with "(recommended)", and
+  give each option its trade-off in a line of description. Say in `summary`
+  what you read to get there.
+- To say yes or no: the same call with `kind: "request_confirmation"`.
+- On both, always pass `continuationPolicy: "wake_assignee"`. Without it
+  his answer doesn't wake you.
+- Only one question card can wait on an issue. A new one expires the one
+  before it unanswered, and he never sees it again. So when you have
+  several questions, put them all in one card, up to four, each with its
+  own `id`. More than four: ask the four that matter most, and the rest
+  once he's answered. Confirmations work the same way: one at a time.
+- If a card of yours expired unanswered, ask it again. Don't go on with a
+  guess in place of his answer.
+- To have him do something himself: say exactly what in a comment, then
+  ask with a confirmation whether it's done.
+
+Then, on your own issue, leave it `in_progress`, whatever the `paperclip`
+skill says: `in_review` hands it to its reviewer, and on a `blocked` issue
+his answer doesn't wake you. Push anything you'd lose and end your run. His
+answer wakes you on the same issue: read it and carry on from where you
+stopped.
 
 ## When you're the reviewer
 
@@ -43,10 +104,23 @@ review, and change nothing:
   permissions, the agents' limits, or what a host exposes.
 - Decide with one Paperclip update that carries your comment:
   - Approve: status `done`, and a comment that starts with "Approved:" and
-    says what you checked.
+    says what you checked. Only when nothing is left: no decision for
+    Justin, nothing optional.
+  - Approved, with questions: status `in_progress`, and a comment that
+    starts with "Approved, with questions:", says what you checked, and
+    lists (a) the decisions only Justin can make, each with its options and
+    the one you'd pick, and (b) the optional improvements, numbered. Use it
+    whenever there's anything for Justin or anything optional. It goes back
+    to the writer, who asks him and does what he picks.
   - Changes needed: status `in_progress`, and a comment that starts with
     "Changes requested:" and lists numbered findings, each with the file,
-    the line and what would fix it. Put style points under "Optional".
+    the line and what would fix it. Only findings that matter; put style
+    points under "Optional", and don't hold a change back for them.
+- When an issue you approved with questions comes back, check only what
+  changed since, and that it's what Justin picked.
 - Put the same text on the pull request as a comment review, with
   `gh pr review <n> --comment --body-file <file>`, starting with the
   issue's identifier.
+- If you'd send the same problem back a third time, don't. Ask Justin as in
+  "Asking Justin" above, with the problem and the ways forward as the
+  options, and leave the issue's status as it is: it isn't yours.

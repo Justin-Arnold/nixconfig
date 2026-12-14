@@ -1,5 +1,5 @@
 {
-  "about": "Which agent takes each kind of issue, and at what effort. The coordinator gives an issue one class, labels it with the class, and assigns it to the class's first lane; lane-fallback moves it down the lanes when an agent's plan runs out. Effort is all an issue may change: the model stays the agent's. hosts/agents/routing.nix checks this file and renders it into the coordinator's soul; xhigh is the most any lane gets.",
+  "about": "Which agent takes each kind of issue, and at what effort. The coordinator gives an issue one class, labels it with the class, and assigns it to the class's first lane; lane-fallback moves it down the lanes when an agent's plan runs out. Effort is all an issue may change: the model stays the agent's. A class with a design reviewer gets that agent's review first, then the code review. hosts/agents/routing.nix checks this file and renders it into the coordinator's soul; xhigh is the most any lane gets.",
   "classes": {
     "code-small": {
       "when": "A small, clear code change, in one place or a few.",
@@ -24,9 +24,10 @@
     },
     "ui": {
       "when": "Frontends, layouts and screenshots, and the desktop's theming.",
+      "design": "Designer",
       "lanes": [
-        { "agent": "Codex", "effort": "high" },
-        { "agent": "Claude Code", "effort": "high" }
+        { "agent": "Claude Code", "effort": "high" },
+        { "agent": "Codex", "effort": "high" }
       ]
     },
     "nix-infra": {

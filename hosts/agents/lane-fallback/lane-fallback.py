@@ -64,11 +64,15 @@ def effort_of(override):
     return next(iter(((override or {}).get("adapterConfig") or {}).values()), None)
 
 
-def with_reviewer(policy, reviewer_id):
-    """The issue's execution policy with every review stage's agent swapped for the new reviewer."""
+def with_reviewer(policy, reviewer_id, keep=()):
+    """The issue's execution policy with its code review's agent swapped for the new reviewer.
+
+    A stage with an agent in keep is the class's design review, which stays
+    whoever writes."""
     out = json.loads(json.dumps(policy))
     for stage in out.get("stages") or []:
-        if stage.get("type") == "review":
+        agents = {p.get("agentId") for p in stage.get("participants") or [] if p.get("type") == "agent"}
+        if stage.get("type") == "review" and not agents & set(keep):
             stage["participants"] = [p if p.get("type") != "agent" else {**p, "agentId": reviewer_id}
                                      for p in stage.get("participants") or []]
     return out
@@ -120,7 +124,9 @@ def handle(pc, routing, agents, projects, coordinator, run):
         patch["projectId"] = project["id"]
     reviewer = routing["reviewers"].get(lane["agent"])
     if cls["review"] and issue.get("executionPolicy") and reviewer in agents:
-        patch["executionPolicy"] = with_reviewer(issue["executionPolicy"], agents[reviewer]["id"])
+        design = cls.get("design")
+        keep = [agents[design]["id"]] if design in agents else []
+        patch["executionPolicy"] = with_reviewer(issue["executionPolicy"], agents[reviewer]["id"], keep)
     effort = effort_of(lane["override"])
     patch["comment"] = (f"{ran_out}, so it moves to {lane['agent']}, the next lane for {name}"
                         + (f", at {effort} effort" if effort else "")

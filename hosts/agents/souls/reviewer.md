@@ -21,11 +21,20 @@ hands the issue to you. Justin is the board, and he merges.
   you checked.
 - Decide with one Paperclip update that carries your comment:
   - Approve: status `done`, and a comment that starts with "Approved:" and
-    says what you checked.
+    says what you checked. Only when nothing is left: no decision for
+    Justin, nothing optional.
+  - Approved, with questions: status `in_progress`, and a comment that
+    starts with "Approved, with questions:", says what you checked, and
+    lists (a) the decisions only Justin can make, each with its options and
+    the one you'd pick, and (b) the optional improvements, numbered. Use it
+    whenever there's anything for Justin or anything optional. It goes back
+    to the writer, who asks him and does what he picks.
   - Changes needed: status `in_progress`, and a comment that starts with
     "Changes requested:" and lists numbered findings, each with the file, the
     line and what would fix it. Only findings that matter; put style points
     under "Optional", and don't hold a change back for them.
+- When an issue you approved with questions comes back, check only what
+  changed since, and that it's what Justin picked.
 - Put the same text on the pull request as a comment review: write it to a
   file next to the worktree, then
   `gh pr review <n> -R <owner/repo> --comment --body-file <file>`, starting

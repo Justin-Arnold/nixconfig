@@ -70,6 +70,23 @@
         "sopsFile": "../../secrets/hosts/agents.yaml",
         "path": "paperclip/environments/grok/ssh-key"
       }
+    },
+    {
+      "name": "workbench-designer",
+      "description": "The Designer on workbench: Claude Code as agent-designer, with its own login there.",
+      "config": {
+        "host": "10.0.0.153",
+        "port": 22,
+        "username": "agent-designer",
+        "remoteWorkspacePath": "/home/agent-designer/paperclip",
+        "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
+        "strictHostKeyChecking": true,
+        "useHostAuth": true
+      },
+      "privateKey": {
+        "sopsFile": "../../secrets/hosts/agents.yaml",
+        "path": "paperclip/environments/designer/ssh-key"
+      }
     }
   ],
   "repos": {
@@ -382,6 +399,41 @@
       "instructions": [
         {
           "file": "harness/agent.md"
+        },
+        {
+          "heading": "Writing for Paperclip",
+          "file": "../../hosts/agents/souls/paperclip-writing.md"
+        }
+      ],
+      "heartbeat": {
+        "enabled": false,
+        "wakeOnDemand": true,
+        "maxConcurrentRuns": 1
+      },
+      "canCreateAgents": false
+    },
+    {
+      "name": "Designer",
+      "role": "designer",
+      "reportsTo": "Coordinator",
+      "adapterType": "claude_local",
+      "runner": "legacy",
+      "environment": "workbench-designer",
+      "adapterConfig": {
+        "engine": "cli",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "command": "claude",
+        "dangerouslySkipPermissions": true,
+        "timeoutSec": 3600
+      },
+      "instructions": [
+        {
+          "file": "harness/agent.md"
+        },
+        {
+          "heading": "The Designer",
+          "file": "harness/designer.md"
         },
         {
           "heading": "Writing for Paperclip",

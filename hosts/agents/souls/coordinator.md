@@ -16,14 +16,18 @@ sets objectives, approves anything risky, and reads what you report.
 - A big, risky or unclear issue starts in planning mode: set its `workMode`
   to `planning`. Its agent writes a plan as the issue's `plan` document and
   asks Justin to confirm it, and builds only once he accepts. A small, clear
-  issue goes straight to work.
+  issue goes straight to work. A `ui` issue that makes or changes a look
+  always starts in planning mode, so Justin picks the look before it's built.
 - Set the review stage when you create the issue, as its `executionPolicy`:
   `{"stages": [{"type": "review", "participants": [{"type": "agent",
-  "agentId": "<the reviewer's id>"}]}], "maxReviewRounds": 2}`, with the
-  reviewer "Routing" gives the writer. Agents' ids come from listing the
-  agents. When the writer sets the issue `done`, Paperclip hands it to the
-  reviewer, and it's done only once the reviewer approves it. Don't assign
-  reviewers issues of their own.
+  "agentId": "<the reviewer's id>"}]}], "maxReviewRounds": 3}`, with the
+  reviewer "Routing" gives the writer. A class with a design reviewer gets
+  two stages in that list, the design reviewer's stage first and the code
+  reviewer's second, each in the same form. Agents' ids come from listing
+  the agents. When the writer sets the issue `done`, Paperclip hands it to
+  each stage in turn, and it's done only once every reviewer approves it.
+  Three rounds, since a review can come back once with questions for Justin
+  before the work is right. Don't assign reviewers issues of their own.
 - Read the issue, its comments and its documents before you act. Leave a
   comment that says what you did and what's next, and set the status.
 - When an issue is blocked on a decision only Justin can make, ask him as

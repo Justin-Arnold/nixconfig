@@ -14,6 +14,10 @@ the forwarder on lab118-services sends to the phone:
   ApprovalWaiting  an approval waits on the board (warning)
   WaitingOnYou     an open issue has a question for the board, or is blocked
                    on the board (warning)
+  HeldByPaperclip  Paperclip holds an open issue after a run it stopped (an
+                   execution blocker), so nothing runs on it until someone
+                   resolves the hold. board-bridge clears the ones where the
+                   run did nothing; the rest need Justin (warning)
   MarkedChange,    an open issue carries the change or sensitive label
   MarkedSensitive  (warning)
   BudgetWarning    a budget is past its warning level (warning) or stopped
@@ -112,6 +116,10 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 # A triage the monitor is still on, and how long one excuses alerts waiting behind it.
 WORKING = "todo,in_progress"
 TRIAGE_WAIT = datetime.timedelta(hours=1)
+# Where Paperclip may hold an issue with nothing running on it.
+HOLDABLE = {"blocked", "todo"}
+# The hold board-bridge clears itself when the stopped run did nothing.
+RECONCILE = "legacy_execution_requires_reconciliation"
 APPROVALS = {
     "hire_agent": "a new agent",
     "approve_ceo_strategy": "the coordinator's strategy",
@@ -215,6 +223,7 @@ def watch(get, stuck_after, now, link=None):
     # blocked on the board, which only the board itself can do (Paperclip
     # refuses agents that name it). Issues blocked on other issues don't count.
     for issue in get(f"{base}/issues?status={ASKING_ISSUE}&limit=1000"):
+        held(get, issue, alerts, link)
         waiting = pending(get, issue)
         descriptor = issue.get("unblockDescriptor") or {}
         if waiting:
@@ -335,6 +344,25 @@ def untriaged(found, rules, now):
                 and now - opened > rules["stale_after"]):
             waiting.append(a)
     return waiting
+
+
+def held(get, issue, alerts, link):
+    """HeldByPaperclip, for an issue Paperclip holds. The issue list leaves
+    the hold out, so this reads the issue itself, but only where a hold can
+    sit: blocked or todo with nothing running, or with a recovery action."""
+    if not ((issue.get("status") in HOLDABLE and not issue.get("activeRun")) or issue.get("activeRecoveryAction")):
+        return
+    blocker = (get(f"/api/issues/{issue['id']}") or {}).get("executionBlocker")
+    if not blocker:
+        return
+    name = issue["identifier"]
+    if blocker.get("cause") == RECONCILE:
+        text = (f"{name} is held by Paperclip after a run it stopped. board-bridge clears it if that run did nothing; "
+                "otherwise it needs you.")
+    else:
+        text = f"{name} is held by Paperclip ({short(blocker.get('cause') or 'no cause given', 80)}). It needs you."
+    alerts.append(alert(name, "HeldByPaperclip", "warning", f"Paperclip: {name} is held", text,
+                        url=link and f"{link}/issues/{name}"))
 
 
 def pending(get, issue):

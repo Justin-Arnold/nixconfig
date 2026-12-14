@@ -7,7 +7,8 @@
 # egress filter as on agents (the Internet, nothing in the LAN). Nix's build
 # users are filtered too, since they fetch sources for the agents' builds.
 #
-# The harness agents are agent-claude, agent-codex and agent-grok: Paperclip
+# The harness agents are agent-claude, agent-codex, agent-grok and
+# agent-designer (Claude Code again, reviewing UI work): Paperclip
 # itself logs in from its container on the agents VM, one SSH environment
 # each, ships the issue's worktree to ~/paperclip and runs the vendor's CLI
 # there. Each of these users holds its own vendor's login in its home
@@ -46,7 +47,9 @@ let
     exec ${lib.getExe pkgs.gh} "$@"
   '';
 
-  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview pruneWorktrees;
+  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview pageShots playwrightPython pruneWorktrees;
+  # For the agents that build or review UI, to look at what they made.
+  browser = [ pageShots playwrightPython ];
   skills = import ./skills.nix { inherit pkgs; };
 in
 {
@@ -138,7 +141,7 @@ in
         uid = 3311;
         paperclip = true;
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBVjskQXbXJKfQmngMV5VeXS54ounZqaWIn5OdDHN5ZQ paperclip-claude@agents";
-        packages = [ pkgs.claude-code pkgs.nodejs ];
+        packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
         skillsDir = ".claude/skills";
         skills = { inherit (skills) frontend-design; };
       };
@@ -148,7 +151,7 @@ in
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHqYyG60g/mzP4GN4x8+FKaC2OQWNSvkUG/C+bTPVo7r paperclip-codex@agents";
         # Not nixpkgs' codex: OpenAI only offers GPT-6.3 Astra to 0.177.1 and
         # newer.
-        packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ];
+        packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ] ++ browser;
         # Its CODEX_HOME is /paperclip/agent-codex/.codex, a link to this one.
         skillsDir = ".codex/skills";
         skills = { inherit (skills) frontend-design; };
@@ -158,6 +161,17 @@ in
         paperclip = true;
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICIPjOFQJ9LVrf22kNcBa23l/V8x0FhNPJ4cYqaD+Skf paperclip-grok@agents";
         packages = [ pkgs.grok-build pkgs.nodejs ];
+      };
+      # Reviews how UI work looks and works, in the design stage before the
+      # code review. Its own user and login, so its runs never wait on
+      # Claude Code's.
+      designer = {
+        uid = 3314;
+        paperclip = true;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBDYw6pIE2A12MkVH9VSpiZAMgG7Mr4RX4SzgOq10XrK paperclip-designer@agents";
+        packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
+        skillsDir = ".claude/skills";
+        skills = { inherit (skills) frontend-design; };
       };
     };
     workbench.github = {
@@ -244,6 +258,10 @@ in
         paperclip = { address = agentsVm; tcpPorts = [ 443 ]; users = [ (userOf "grok") ]; };
       };
     };
+
+    # The browser draws pages with the system's fonts where a site brings
+    # none, so give it the usual ones rather than only the terminal font.
+    fonts.enableDefaultPackages = true;
 
     # Rootless only: no Docker-compatible socket, nothing running as root.
     virtualisation.podman.enable = true;

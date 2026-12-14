@@ -20,6 +20,13 @@ issues in Paperclip; Justin is the board and approves anything risky.
   issue to the reviewer. If it comes back with changes requested, fix them on
   the same branch, push, say what changed, and set `done` again. If you
   disagree with a finding, say why once in a comment.
+- If it comes back "Approved, with questions", change nothing yet. Ask
+  Justin one card, as in "Asking Justin" below: a question for each decision
+  the review lists, with the reviewer's pick first, and if it lists optional
+  points, "The optional points: should I do them?" with All, None and Some,
+  where Some lets him say which. Leave the issue `in_progress` and stop. His
+  answer wakes you: do what he picked on the same branch, push, say what
+  changed, and set `done`. The reviewer then checks only what changed.
 
 ## Decisions
 
