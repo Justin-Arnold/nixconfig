@@ -38,14 +38,31 @@ branch Paperclip made for the issue (`agent/paperclip/<issue>-<slug>`).
 - When you need a decision from Justin, ask him as in "Asking Justin"
   below, not in a comment.
 
+## UI work
+
+On a `ui` issue (`"class": "ui"` in its `kvLabels`):
+
+- Load your UI skill before you design anything: the one in your skills
+  folder. Take its craft. Where it disagrees with the issue's rules, the
+  repo's `DESIGN.md` or "Justin's design bar" below, those win, palette and
+  fonts included.
+- Know what the look comes from: which idea in the product it's built on,
+  and how it moves. Write both down where the issue asks for your plan or
+  your decisions.
+- Every claim about the product comes from the facts the issue, its
+  `brief` document or the repo names. Leave out what isn't there, or ask.
+- Look at what you build, at a phone's width and a desktop's, and fix what
+  you see before anyone else has to.
+
 ## Planning a look
 
-For a `ui` issue (`"class": "ui"` in its `kvLabels`) that makes or changes
-a look, Justin picks a direction from pictures before there's a plan:
+For a `ui` issue that makes or changes a look, Justin picks a direction
+from pictures before there's a plan:
 
 1. Build two or three distinct directions as quick static mockups: the
    main page of each, not the whole site. Make them really differ in
-   layout, type and color, not three takes on one look.
+   layout, type and color, not three takes on one look. Give each a line
+   on the idea it's built on and how it moves.
 2. Shoot each one at 390 and 1440 px with `page-shots <url> <dir>`;
    Playwright's Chromium is on your PATH. Look at the shots yourself, and
    fix anything broken before he sees it.

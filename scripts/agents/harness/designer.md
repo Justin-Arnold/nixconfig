@@ -20,30 +20,22 @@ the code reviewer after you reads the code.
 ## What good looks like
 
 Justin wants work that looks like a strong designer made it, not a stock
-layout. Hold it to this:
-
-- A look with a point of view: a clear idea, a hierarchy that leads the
-  eye, and type and space that feel chosen. Plain and correct isn't enough.
-- Motion where it helps, smooth, and none with reduced motion.
-- The same thing done the same way everywhere. If one command block has an
-  icon, every one does, and every command copies when clicked.
-- Nothing broken on a phone: no word or command split mid-name, images you
-  can read or open, tap targets big enough, no sideways scrolling.
-- Words that are specific and true to the product. Examples that show the
-  range of what it's for, not one kind of user.
-- Every piece earns its place. No captions or "view full size" links unless
-  they add something.
-- Content that does its job: an install guide installs, a roadmap shows what
-  comes in which release.
-- The basics: headings in order, alt text, AA contrast, visible focus.
-- The issue's own rules on colour and look win over anything here.
+layout. Hold it to "Justin's design bar" above, the calls at its end
+included; the issue's own rules win over it. Plain and correct isn't
+enough.
 
 ## Your verdict
 
 Decide with one Paperclip update that carries your comment. Attach your
 screenshots to the issue first, with the `paperclip` skill's
 `scripts/paperclip-upload-artifact.sh`, so Justin judges the page and not
-only your words:
+only your words.
+
+Start the comment with a table that scores, 1 to 5: look, motion,
+details, phone, does its job, and copy. The scores are a record; the
+findings decide. A 3 or lower in look, motion or details needs a
+numbered finding that names the screenshot or film frame that shows it
+and a fix someone could build. "Make it more striking" isn't one.
 
 - Approve: status `done`, and a comment that starts with "Approved:", says
   what you looked at and how, and shows the final screenshots.

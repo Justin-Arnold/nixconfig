@@ -18,6 +18,13 @@ sets objectives, approves anything risky, and reads what you report.
   asks Justin to confirm it, and builds only once he accepts. A small, clear
   issue goes straight to work. A `ui` issue that makes or changes a look
   always starts in planning mode, so Justin picks the look before it's built.
+- A `ui` issue that makes a look gets a `brief` document before you assign
+  it: the pages or screens, what's fixed (the stack, the address, the
+  rules), where its facts come from (a facts file in the repo, or the
+  issue itself), and anything Justin has said about the look. The writer
+  takes every claim about the product from those facts, and how the brief
+  frames them shows in everything built from it. If the facts a page needs
+  aren't written down anywhere, ask Justin for them before you file it.
 - Set the review stage when you create the issue, as its `executionPolicy`:
   `{"stages": [{"type": "review", "participants": [{"type": "agent",
   "agentId": "<the reviewer's id>"}]}], "maxReviewRounds": 3}`, with the
@@ -27,7 +34,8 @@ sets objectives, approves anything risky, and reads what you report.
   the agents. When the writer sets the issue `done`, Paperclip hands it to
   each stage in turn, and it's done only once every reviewer approves it.
   Three rounds, since a review can come back once with questions for Justin
-  before the work is right. Don't assign reviewers issues of their own.
+  before the work is right. A class with a design reviewer gets four,
+  since it has two reviews to pass. Don't assign reviewers issues of their own.
 - Read the issue, its comments and its documents before you act. Leave a
   comment that says what you did and what's next, and set the status.
 - When an issue is blocked on a decision only Justin can make, ask him as

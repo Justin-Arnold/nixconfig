@@ -52,11 +52,11 @@ let
   # For the agents that build or review UI, to look at what they made.
   browser = [ pageShots playwrightPython ];
   skills = import ./skills.nix { inherit pkgs; };
-  # The UI skill the writers get (Claude Code, Codex and Antigravity): one
-  # at a time, so a run can't mix them. ui-ux-pro-max is for the Phyle site
-  # bake-off's second round. The Designer keeps frontend-design.
-  writerUi = "ui-ux-pro-max";
-  writerSkills = { ${writerUi} = skills.${writerUi}; };
+  # One UI skill per agent, so a run can't mix two. Each has the one it did
+  # best with in the Phyle site bake-off: Claude Code came first with
+  # ui-ux-pro-max (once told to load it, which agent.md now says), Codex
+  # second with frontend-design. The Designer keeps frontend-design.
+  uiSkill = name: { ${name} = skills.${name}; };
 in
 {
   options.workbench = {
@@ -149,7 +149,7 @@ in
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBVjskQXbXJKfQmngMV5VeXS54ounZqaWIn5OdDHN5ZQ paperclip-claude@agents";
         packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
         skillsDir = ".claude/skills";
-        skills = writerSkills;
+        skills = uiSkill "ui-ux-pro-max";
       };
       codex = {
         uid = 3312;
@@ -160,7 +160,7 @@ in
         packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ] ++ browser;
         # Its CODEX_HOME is /paperclip/agent-codex/.codex, a link to this one.
         skillsDir = ".codex/skills";
-        skills = writerSkills;
+        skills = uiSkill "frontend-design";
       };
       grok = {
         uid = 3313;
@@ -177,7 +177,7 @@ in
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBDYw6pIE2A12MkVH9VSpiZAMgG7Mr4RX4SzgOq10XrK paperclip-designer@agents";
         packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
         skillsDir = ".claude/skills";
-        skills = { inherit (skills) frontend-design; };
+        skills = uiSkill "frontend-design";
       };
       # Antigravity's CLI (agy), on Justin's Google login. Paperclip runs it
       # with its Gemini adapter, through agyPaperclip (agy-paperclip.py says
@@ -191,7 +191,7 @@ in
         # Not ~/.gemini/skills: Paperclip deletes that folder on every run
         # and copies its own skills in. agy reads ~/.agents/skills too.
         skillsDir = ".agents/skills";
-        skills = writerSkills;
+        skills = uiSkill "frontend-design";
       };
     };
     workbench.github = {
@@ -239,8 +239,8 @@ in
       ]
       # Skills from the store, one link each. Paperclip puts its own skills
       # in the same folder for each run, and only touches those. A skill of
-      # skills.nix the agent no longer gets is unlinked, so switching
-      # writerUi swaps one for the other.
+      # skills.nix the agent no longer gets is unlinked, so changing an
+      # agent's skill swaps one for the other.
       ++ lib.concatMap (name:
         let
           a = cfg.agents.${name};
