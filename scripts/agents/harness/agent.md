@@ -64,28 +64,53 @@ On a `ui` issue (`"class": "ui"` in its `kvLabels`):
   without a way to pause it, no layout properties animating, no layout
   shift. Attach the 1440 px film with your shots.
 
+## Directions issues
+
+An issue with a `directions` key-value label is a quick first try at a new
+look for the issue it names, which waits on yours. No plan, no review, no
+pull request:
+
+1. Read that issue's `brief` document, and load your UI skill.
+2. Build two directions that really differ in layout, type, color and
+   motion: the main page of each, as one static HTML file with its CSS and
+   script inline, at `directions/<n>/index.html`. Next to each, a
+   `DIRECTION.md`: the idea in the product it's built on, the type, the
+   colors, and how it moves.
+3. Shoot each with `page-shots` and film it with `page-film <url> <dir>
+   1440`. Look at them, and fix what's broken.
+4. Commit, push your branch, and open no pull request. Comment with the
+   branch's name and a line on each direction, then set your issue `done`.
+
 ## Planning a look
 
 For a `ui` issue that makes or changes a look, Justin picks a direction
 from pictures before there's a plan:
 
-1. Build two or three distinct directions as quick static mockups: the
-   main page of each, not the whole site. Make them really differ in
-   layout, type and color, not three takes on one look. Give each a line
-   on the idea it's built on and how it moves.
-2. Shoot each one at 390 and 1440 px with `page-shots <url> <dir>`, and
-   film it with `page-film <url> <dir> 1440`; Playwright's Chromium is on
-   your PATH. Look at the shots and the film's contact sheets yourself, and
-   fix anything broken before he sees it.
-3. Attach the 390 and 1440 px shots and the 1440 px film of each to the
+1. If a directions issue under yours is done, fetch its branch and read
+   its directions: each is one option. Build one or two of your own that
+   differ from them and from each other. Without one, build two or three.
+   Each is the main page only, a quick static mockup, with a line on the
+   idea it's built on and how it moves. Make them really differ in layout,
+   type and color, not takes on one look.
+2. Shoot every direction, the directions issue's too, at 390 and 1440 px
+   with `page-shots <url> <dir>`, and film each with `page-film <url> <dir>
+   1440`, so they compare fairly; Playwright's Chromium is on your PATH.
+   Look at the shots and the film's contact sheets yourself, and fix
+   anything broken before he sees it.
+3. Attach the 1440 px shot, the 390 px shot and the film of each to the
    issue with the `paperclip` skill's `scripts/paperclip-upload-artifact.sh`,
    in the same run that asks the card, so they reach his phone with it.
-4. Ask him to pick one with one card, as in "Asking Justin" below: a
-   direction per option, the one you'd pick first, and a line on each
-   saying what it's like and what it gives up. Leave the issue
-   `in_progress` and end your run.
+   Ten go with a card at most, so with four directions leave out the 390
+   px shots.
+4. Ask him to pick one with one card, as in "Asking Justin" below: up to
+   four options, lettered A to D and never naming who made each, the one
+   you'd pick first, and a line on each saying what it's like and what it
+   gives up. Leave the issue `in_progress` and end your run.
 5. When he's picked, write the plan for that direction and confirm it as in
-   planning mode above.
+   planning mode above. Start the plan with which he picked over which, and
+   why, if he said. If he picked one from the directions issue, build from
+   its files on that branch, and leave its `directions/` folder out of your
+   pull request.
 
 ## Asking Justin
 

@@ -4,7 +4,9 @@
 One issue for each case: moved down its lanes with the next effort and
 reviewer, put in its class's repo project on the way, back to the
 coordinator without a class, left on its last lane, a next lane that's
-paused, and runs that aren't its business. A second pass changes nothing.
+paused, runs that aren't its business, and directions for a new look,
+cancelled so the issue that waits on them goes on. A second pass changes
+nothing.
 
 usage: test.py <lane-fallback.py>
 """
@@ -93,12 +95,22 @@ class Fake:
             issue(10, "codex", "made-up"),                   # a class the table doesn't have
             dict(issue(11, "codex", None), kvLabels={"eval": "duration"}),  # an eval run: stays
             issue(12, "claude", "web", policy=DESIGN),       # moves to Codex; Designer stays, Reviewer reads code
+            # A new look: LAB-13 waits on its directions, LAB-14; LAB-16 on
+            # LAB-17's and on LAB-18 too; LAB-15's have no parent.
+            dict(issue(13, "claude", "ui", status="blocked"), blockedBy=[{"id": "i14", "identifier": "LAB-14", "status": "in_progress"}]),
+            dict(issue(14, "codex", None, policy=None), kvLabels={"directions": "LAB-13"}, parentId="i13"),
+            dict(issue(15, "codex", None, policy=None), kvLabels={"directions": "1"}),
+            dict(issue(16, "claude", "ui", status="blocked"), blockedBy=[{"id": "i17", "identifier": "LAB-17", "status": "in_progress"},
+                                                                       {"id": "i18", "identifier": "LAB-18", "status": "todo"}]),
+            dict(issue(17, "codex", None, policy=None), kvLabels={"directions": "LAB-16"}, parentId="i16"),
+            issue(18, "infra", "nix-infra", status="todo"),
         ]}
         self.runs = [run(1, "codex", "i1"), run(2, "codex", "i2"), run(3, "claude", "i3"), run(4, "codex", "i4"),
                      run(5, "codex", "i5"), run(6, "codex", "i6"), run(7, "codex", "i7"),
                      run(8, "codex", "i8", code="adapter_failed"), run(9, "codex", "i9", hours=72),
                      run(10, "codex", "i1", status="succeeded", code=None), run(11, "codex", "i10"),
-                     run(12, "codex", "i11"), run(13, "claude", "i12")]
+                     run(12, "codex", "i11"), run(13, "claude", "i12"), run(14, "codex", "i14"),
+                     run(15, "codex", "i15"), run(16, "codex", "i17")]
         self.patches = []
         self.lock = threading.Lock()
 
@@ -215,12 +227,26 @@ check("a class with no review stage moves without one", seven.get("assigneeAgent
       and "executionPolicy" not in seven and "reviewing" not in seven.get("comment", ""))
 check("a lane eval run stays on its lane, saying why",
       set(patches.get("LAB-11", {})) == {"comment"} and "lane eval run" in patches["LAB-11"]["comment"])
+order = [name for name, _ in fake.patches]
+thirteen, fourteen = patches.get("LAB-13", {}), patches.get("LAB-14", {})
+check("directions that run out are taken off what their parent waits on, and it's ready to go on",
+      thirteen.get("blockedByIssueIds") == [] and thirteen.get("status") == "todo"
+      and "assigneeAgentId" not in thirteen and "make the directions yourself" in thirteen.get("comment", ""))
+check("  ...then cancelled, not moved down a lane, saying why",
+      fourteen.get("status") == "cancelled" and "assigneeAgentId" not in fourteen
+      and "LAB-13 goes on without it" in fourteen.get("comment", "")
+      and "LAB-13" in order and "LAB-14" in order and order.index("LAB-13") < order.index("LAB-14"))
+check("  ...and a parent that waits on something else too keeps waiting on that",
+      patches.get("LAB-16", {}).get("blockedByIssueIds") == ["i18"] and "status" not in patches["LAB-16"]
+      and patches.get("LAB-17", {}).get("status") == "cancelled")
+check("directions with no parent are just cancelled",
+      patches.get("LAB-15", {}).get("status") == "cancelled" and patches["LAB-15"]["comment"].endswith("so this is cancelled."))
 
 before = len(fake.patches)
 proc = lane_fallback()
 check("a second pass changes nothing", proc.returncode == 0 and len(fake.patches) == before)
 check("it keeps which runs it handled", set(json.loads((tmp / "state" / "handled.json").read_text()))
-      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12", "r13"})
+      == {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r11", "r12", "r13", "r14", "r15", "r16"})
 
 server.shutdown()
 if failures:

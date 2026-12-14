@@ -917,6 +917,33 @@ async def handoff_tests(tmp):
     check("every call following the hand-off made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
 
 
+async def directions_tests(tmp):
+    """A new look's shape: the writer's issue under Justin's, waiting on a
+    directions issue under it, by another lane."""
+    pc = FakePaperclip()
+    look, directions = uid(91), uid(92)
+    pc.issue(90, status="blocked", by_user=True, title="Make the site", assigneeAgentId=COORDINATOR,
+             blockedBy=[{"id": look, "identifier": "LAB-91", "status": "blocked"}])
+    pc.issue(91, status="blocked", parentId=uid(90), title="Make the site's look", assigneeAgentId=DESIGNER,
+             workMode="planning", blockedBy=[{"id": directions, "identifier": "LAB-92", "status": "in_progress"}])
+    pc.issue(92, status="in_progress", parentId=look, title="Directions for LAB-91", assigneeAgentId=CODEX,
+             kvLabels={"directions": "LAB-91"})
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    check("directions two levels under Justin's issue get their own status message",
+          bb.token_of(f"s:{directions}") in [c["token"] for c in tg.sent]
+          and texts(tg, bb.token_of(f"s:{directions}"))[-1].split("\n")[0] == "LAB-92 · Directions for LAB-91")
+    check("  ...and the writer's says it waits on them",
+          texts(tg, bb.token_of(f"s:{look}"))[-1].split("\n")[1] == "Now: Waiting on LAB-92")
+    pc.issues[directions].update(status="done")
+    pc.issues[look]["blockedBy"][0]["status"] = "done"
+    await bridge.pass_once()
+    check("  ...and done directions, with no pull request, end without a ping",
+          texts(tg, bb.token_of(f"s:{directions}"))[-1].split("\n")[1] == "Now: Done" and not pings(tg))
+
+
 def shot(pc, n, title, run, kind="image/png"):
     attachment = uid(4000 + n)
     pc.attachments[attachment] = (f"image {n}".encode(), kind)
@@ -1209,6 +1236,7 @@ def main():
         run(status_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(handoff_tests(tmp))
+        run(directions_tests(folder(tmp, "directions")))
     with tempfile.TemporaryDirectory() as tmp:
         run(album_tests(tmp))
     routes_tests()

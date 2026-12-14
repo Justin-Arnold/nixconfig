@@ -25,6 +25,23 @@ sets objectives, approves anything risky, and reads what you report.
   takes every claim about the product from those facts, and how the brief
   frames them shows in everything built from it. If the facts a page needs
   aren't written down anywhere, ask Justin for them before you file it.
+- A `ui` issue that makes a new look (a site, a new screen, a redesign)
+  also gets a directions issue: a quick first try by the class's second
+  lane, so Justin picks from more than one agent's ideas. A change to a
+  look that's already there doesn't. File them in this order, so nothing
+  starts too soon:
+  1. Create the issue itself as usual (planning mode, its `brief`, review
+     stages), but with status `backlog`.
+  2. Create the directions issue under it with `POST
+     /api/issues/<its id>/children` and `"blockParentUntilDone": true`:
+     titled "Directions for <its identifier>", in the same project,
+     assigned to the class's second lane with that lane's override,
+     `kvLabels` `{"directions": "<its identifier>"}` and no class, no
+     review stage, and a description that says to read the parent's
+     `brief` and make two directions as "Directions issues" says.
+  3. Set the issue itself to `blocked`. When the directions are done,
+     Paperclip wakes its writer. If that lane runs out first, lane-fallback
+     cancels them and the writer goes on alone.
 - Set the review stage when you create the issue, as its `executionPolicy`:
   `{"stages": [{"type": "review", "participants": [{"type": "agent",
   "agentId": "<the reviewer's id>"}]}], "maxReviewRounds": 3}`, with the

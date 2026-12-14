@@ -16,6 +16,13 @@ route again. One already on its class's last lane stays where it is, and
 waits for the plan to reset. So does a lane eval run (key-value label
 `eval`): running out is part of what the evaluator scores.
 
+A directions issue (key-value label `directions`) is a cheap first try at
+a new look, for the issue above it, which waits on it. It doesn't move
+down any lanes: it's taken off what its parent waits on, then cancelled,
+and the parent goes on without it. In that order, because Paperclip never
+counts a cancelled issue as done, so a parent still waiting on one would
+wait for good. Cancelling it wakes the parent.
+
 Each failed run is handled once; their ids are kept in STATE_DIRECTORY.
 
 Environment: PAPERCLIP_URL, ROUTING (the resolved table), STATE_DIRECTORY,
@@ -78,13 +85,42 @@ def with_reviewer(policy, reviewer_id, keep=()):
     return out
 
 
+def directions(pc, issue, writer):
+    """The patches that let a directions issue's parent go on without it."""
+    out, me = [], issue["identifier"]
+    parent = pc.call("GET", f"/api/issues/{issue['parentId']}") if issue.get("parentId") else None
+    if parent and parent.get("status") in ("done", "cancelled"):
+        parent = None
+    if parent:
+        waits = [b["id"] for b in parent.get("blockedBy") or [] if b.get("id") != issue["id"]]
+        out.append((parent["id"], {
+            "blockedByIssueIds": waits, **({} if waits else {"status": "todo"}),
+            "comment": f"{writer} ran out of its plan's allowance before it finished {me}'s directions, "
+                       f"so {me} is cancelled and this goes on without it: make the directions yourself, "
+                       'as "Planning a look" says.'}))
+    out.append((issue["id"], {
+        "status": "cancelled",
+        "comment": f"{writer} ran out of its plan's allowance partway through these directions. They were a "
+                   "cheap first try, not worth waiting on, so this is cancelled"
+                   + (f" and {parent['identifier']} goes on without it." if parent else ".")}))
+    return out
+
+
 def handle(pc, routing, agents, projects, coordinator, run):
-    """What to do about one run that ran out of quota: a patch for its issue, or None."""
+    """What to do about one run that ran out of quota: (issue id, patch) pairs, in order."""
     names = {a["id"]: a["name"] for a in agents.values()}
     writer = names.get(run["agentId"], "Its agent")
     issue = pc.call("GET", f"/api/issues/{run['issueId']}")
     if issue.get("assigneeAgentId") != run["agentId"] or issue.get("status") in ("done", "cancelled"):
-        return None, f"{issue.get('identifier')}: already moved on"
+        return [], f"{issue.get('identifier')}: already moved on"
+    if (issue.get("kvLabels") or {}).get("directions"):
+        return directions(pc, issue, writer), f"{issue.get('identifier')}: directions cancelled"
+    patch, what = move(issue, routing, agents, projects, coordinator, writer)
+    return [(issue["id"], patch)], what
+
+
+def move(issue, routing, agents, projects, coordinator, writer):
+    """The patch that moves an issue to its class's next lane, or says why it stays."""
     ran_out = f"{writer} ran out of its plan's allowance partway through this issue"
     if (issue.get("kvLabels") or {}).get("eval"):
         return {"comment": f"{ran_out}. It's a lane eval run, so it stays on this lane: "
@@ -154,9 +190,9 @@ def main():
     failed = 0
     for run in sorted(runs, key=lambda r: r["finishedAt"]):
         try:
-            patch, what = handle(pc, routing, agents, projects, coordinator, run)
-            if patch:
-                pc.call("PATCH", f"/api/issues/{run['issueId']}", patch)
+            patches, what = handle(pc, routing, agents, projects, coordinator, run)
+            for issue_id, patch in patches:
+                pc.call("PATCH", f"/api/issues/{issue_id}", patch)
             print(what)
             handled.append(run["id"])
         except RuntimeError as err:
