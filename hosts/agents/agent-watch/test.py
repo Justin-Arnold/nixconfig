@@ -83,17 +83,21 @@ class Fake:
         ]
         # Paperclip's holds: LAB-10 after a run it stopped, LAB-11 has a run
         # going so isn't looked at, and LAB-12 has a recovery action for another
-        # cause. The issue list leaves the hold out; only the issue has it.
+        # cause. LAB-13 is held too, but archived. The issue list leaves the hold
+        # and the archiving out; only the issue has them.
         self.asking += [
             issue(10, "blocked", 5, title="Build the landing site"),
             issue(11, "todo", 5, active=True),
             {**issue(12, "in_progress", 5), "activeRecoveryAction": {"id": "ra12", "ownerType": "board"}},
+            issue(13, "blocked", 5),
         ]
         self.details = {
             "i10": {"id": "i10", "executionBlocker": {"cause": "legacy_execution_requires_reconciliation",
                                                       "recoveryActionId": "ra10", "runId": "r10"}},
             "i11": {"id": "i11", "executionBlocker": {"cause": "legacy_execution_requires_reconciliation"}},
             "i12": {"id": "i12", "executionBlocker": {"cause": "native_workspace_sync_out_unrecoverable"}},
+            "i13": {"id": "i13", "archivedAt": "2026-11-03T17:55:15Z",
+                    "executionBlocker": {"cause": "legacy_execution_requires_reconciliation"}},
         }
         self.interactions = {
             "i6": [ask("x1", prompt="Which bar replaces hyprpanel?", minutes=10),
@@ -292,6 +296,8 @@ check("a hold for another cause needs you", sent.get(("paperclip/LAB-12", "HeldB
 check("an issue with a run going isn't read for a hold, nor one in review",
       ("GET", "/api/issues/i11") not in fake.requests and ("GET", "/api/issues/i8") not in fake.requests
       and ("GET", "/api/issues/i10") in fake.requests)
+check("an archived issue's hold raises nothing", ("paperclip/LAB-13", "HeldByPaperclip") not in sent
+      and ("GET", "/api/issues/i13") in fake.requests)
 check("reports to Kuma", fake.pushes == ["up"])
 check("only reads Paperclip", all(m == "GET" for m, p in fake.requests if p.startswith("/api/")))
 

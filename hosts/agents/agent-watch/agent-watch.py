@@ -349,11 +349,13 @@ def untriaged(found, rules, now):
 def held(get, issue, alerts, link):
     """HeldByPaperclip, for an issue Paperclip holds. The issue list leaves
     the hold out, so this reads the issue itself, but only where a hold can
-    sit: blocked or todo with nothing running, or with a recovery action."""
+    sit: blocked or todo with nothing running, or with a recovery action.
+    An archived issue is put away, so its hold is nobody's business."""
     if not ((issue.get("status") in HOLDABLE and not issue.get("activeRun")) or issue.get("activeRecoveryAction")):
         return
-    blocker = (get(f"/api/issues/{issue['id']}") or {}).get("executionBlocker")
-    if not blocker:
+    detail = get(f"/api/issues/{issue['id']}") or {}
+    blocker = detail.get("executionBlocker")
+    if not blocker or detail.get("archivedAt") or detail.get("hiddenAt"):
         return
     name = issue["identifier"]
     if blocker.get("cause") == RECONCILE:

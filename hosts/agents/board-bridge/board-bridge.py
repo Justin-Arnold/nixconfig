@@ -62,7 +62,7 @@ evidence built from those facts, and records the clear in status.json under
 `cleared`. Anything else is Justin's: agent-watch raises HeldByPaperclip.
 
 Each issue a person filed gets one status message, from filing until it's
-done or cancelled: its title, what's happening now and what's next, its
+done or cancelled, unless it's archived or one of smoke-e2e's: its title, what's happening now and what's next, its
 pull request, and a link. It's edited in place as the issue moves on, and
 edits don't buzz. The phases are planning, waiting on Justin, building, in
 review (design or code, by whom), held by Paperclip, and done. A new
@@ -770,6 +770,23 @@ def asks_what(interaction):
             or payload.get("prompt") or (interaction.get("kind") or "a question").replace("_", " "))
 
 
+SMOKE = "Smoke test "
+
+
+def put_away(issue):
+    """Archived or hidden in Paperclip. Only the issue itself says so; the
+    issue list leaves it out."""
+    return bool(issue.get("archivedAt") or issue.get("hiddenAt"))
+
+
+def followed(issue):
+    """Whether an issue gets a status message: one a person filed and hasn't
+    put away. smoke-e2e files its issues as the board too, and leaves them
+    open as a record, so not those."""
+    return bool(issue.get("createdByUserId")) and not put_away(issue) \
+        and not (issue.get("title") or "").startswith(SMOKE)
+
+
 def phase_of(issue, asks, hold, agents):
     """Where an issue a person filed stands, as {"key", "now", "next",
     "timed"}. asks are its cards for the board, hold what the bridge made of
@@ -977,9 +994,9 @@ class Bridge:
                 full = {**issue, **(call("GET", f"/api/issues/{issue['id']}") or {})}
             if idle_review and waits_on_agent(full):
                 stalled.append(full)
-            if full and full.get("executionBlocker"):
+            if full and full.get("executionBlocker") and not put_away(full):
                 held.append((full, pending))
-            if issue.get("createdByUserId"):
+            if full and followed(full):
                 tracked[issue["id"]] = (full, asks)
             for i in asks:
                 item = items[f"i:{i['id']}"] = {
@@ -993,11 +1010,16 @@ class Bridge:
         # A status message whose issue isn't open any more gets its last word.
         for issue_id in [k for k in list(self.state["issues"]) if k not in tracked]:
             try:
-                tracked[issue_id] = (call("GET", f"/api/issues/{issue_id}"), [])
+                issue = call("GET", f"/api/issues/{issue_id}")
             except Failure as err:
                 if "HTTP 404" not in str(err):
                     raise
-                tracked[issue_id] = (None, [])
+                issue = None
+            if issue is not None and not followed(issue):
+                # Put away since: it's dropped, and its message left as it was.
+                del self.state["issues"][issue_id]
+                continue
+            tracked[issue_id] = (issue, [])
         for a in call("GET", f"{base}/approvals?status=pending") or []:
             items[f"a:{a['id']}"] = {
                 "type": "approval", "kind": a.get("type"), "id": a["id"], "created": a.get("createdAt") or "",

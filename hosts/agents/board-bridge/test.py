@@ -659,6 +659,7 @@ async def hold_tests(tmp):
     hold(pc, 64, seconds=45)
     hold(pc, 65, cause="native_workspace_sync_out_unrecoverable")
     hold(pc, 66, owner="agent")
+    hold(pc, 68, by_user=True, archivedAt="2026-11-03T17:55:15Z")
     tg = FakeChannel("Telegram")
     bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
     bridge.channels = [tg]
@@ -666,6 +667,7 @@ async def hold_tests(tmp):
     check("a hold isn't cleared while a card waits on its issue, nor any that isn't the narrow case", pc.resolves == [])
     why = {pc.issues[i]["identifier"]: (v["verdict"], v["why"]) for i, v in bridge.verdicts.items()}
     check("  ...the one with a card waits for the answer", why["LAB-60"] == ("waiting", "the card is answered"))
+    check("  ...and an archived issue's hold is left alone, even the narrow case", "LAB-68" not in why)
     check("  ...and the rest are left to Justin, saying why", why["LAB-61"] == ("needs", "the run it stopped wrote a log")
           and why["LAB-62"] == ("needs", "the run it stopped left comments")
           and why["LAB-63"] == ("needs", "the run it stopped was started by assignment, not Paperclip")
@@ -729,12 +731,15 @@ async def status_tests(tmp):
     filed = pc.issue(70, status="todo", by_user=True, title="Build the site", workMode="planning",
                      assigneeAgentId=COORDINATOR, executionPolicy=policy)
     pc.issue(71, status="todo")
+    pc.issue(77, status="blocked", by_user=True, archivedAt="2026-11-03T17:55:15Z")
+    pc.issue(78, status="blocked", by_user=True, title="Smoke test 1212abcd: researcher asks the board")
     tg = FakeChannel("Telegram")
     bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
     bridge.channels = [tg]
     await bridge.pass_once()
     token = bb.token_of(f"s:{filed}")
-    check("an issue a person filed gets one status message, quietly, with a link and no buttons; an agent's gets none",
+    check("an issue a person filed gets one status message, quietly, with a link and no buttons; an agent's, an "
+          "archived one and a smoke test's get none",
           [c["token"] for c in tg.sent] == [token] and tg.sent[0]["quiet"] and tg.sent[0]["rows"] == []
           and tg.sent[0]["url"] == "https://paperclip.example/LAB/issues/LAB-70")
     first = tg.sent[0]["text"]
@@ -826,6 +831,13 @@ async def status_tests(tmp):
     check("one deleted from Paperclip says it's gone, and is dropped",
           texts(tg2, bb.token_of(f"s:{dropped}"))[-1].split("\n")[1] == "Now: Gone from Paperclip"
           and dropped not in again.state["issues"])
+    archived = pc.issue(76, status="in_progress", by_user=True)
+    await again.pass_once()
+    shown = texts(tg2, bb.token_of(f"s:{archived}"))
+    pc.issues[archived]["archivedAt"] = "2026-12-14T03:00:00Z"
+    await again.pass_once()
+    check("one archived since is dropped, its message left as it was",
+          len(shown) == 1 and texts(tg2, bb.token_of(f"s:{archived}")) == shown and archived not in again.state["issues"])
     status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
     check("status.json lists the issues being followed", status["issues"] == [])
     check("every call the status messages made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
