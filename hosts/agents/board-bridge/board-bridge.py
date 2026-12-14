@@ -62,7 +62,9 @@ evidence built from those facts, and records the clear in status.json under
 `cleared`. Anything else is Justin's: agent-watch raises HeldByPaperclip.
 
 Each issue a person filed gets one status message, from filing until it's
-done or cancelled, unless it's archived or one of smoke-e2e's: its title, what's happening now and what's next, its
+done or cancelled, unless it's archived or one of smoke-e2e's, and so does
+each issue an agent files under one of those, like the coordinator's
+hand-off to the agent that builds it: its title, what's happening now and what's next, its
 pull request, and a link. It's edited in place as the issue moves on, and
 edits don't buzz. The phases are planning, waiting on Justin, building, in
 review (design or code, by whom), held by Paperclip, and done. A new
@@ -146,6 +148,8 @@ QUICK_RUN = 30
 CLEAR_TRIES = 3
 # The agent whose review stage is the design's; any other agent's is code.
 DESIGNER = "Designer"
+# The agent that routes issues and wraps them up; it never builds one.
+COORDINATOR = "Coordinator"
 # A pull request in one of these has nothing left to land.
 LANDED = {"merged", "closed", "failed", "archived"}
 # Images for a card: what Telegram shows as photos, at most ten an album,
@@ -779,12 +783,16 @@ def put_away(issue):
     return bool(issue.get("archivedAt") or issue.get("hiddenAt"))
 
 
+def kept(issue):
+    """Not put away, and not one of smoke-e2e's, which it files as the board
+    too and leaves open as a record."""
+    return not put_away(issue) and not (issue.get("title") or "").startswith(SMOKE)
+
+
 def followed(issue):
-    """Whether an issue gets a status message: one a person filed and hasn't
-    put away. smoke-e2e files its issues as the board too, and leaves them
-    open as a record, so not those."""
-    return bool(issue.get("createdByUserId")) and not put_away(issue) \
-        and not (issue.get("title") or "").startswith(SMOKE)
+    """Whether an issue gets a status message for its own sake: one a person
+    filed. One an agent filed under it follows from that (see read)."""
+    return bool(issue.get("createdByUserId")) and kept(issue)
 
 
 def phase_of(issue, asks, hold, agents):
@@ -842,6 +850,12 @@ def phase_of(issue, asks, hold, agents):
         if descriptor.get("owner") == "board":
             return {"key": "blocked:you", "now": f"Waiting on you: {action or 'it is blocked on you'}",
                     "next": f"{who} carries on once that's done"}
+        waits = [b.get("identifier") for b in issue.get("blockedBy") or []
+                 if b.get("identifier") and b.get("status") not in ("done", "cancelled")]
+        if waits and not action:
+            return {"key": f"blocked:{','.join(waits)}", "now": f"Waiting on {', '.join(waits)}",
+                    "next": f"{' and '.join(waits)} {'has its' if len(waits) == 1 else 'have their'} own "
+                            f"message; {who} carries on once {'it is' if len(waits) == 1 else 'they are'} done"}
         return {"key": "blocked", "now": "Blocked" + (f": {action}" if action else ""),
                 "next": f"{who} carries on once it's unblocked"}
     if status == "backlog":
@@ -852,6 +866,9 @@ def phase_of(issue, asks, hold, agents):
     if status == "in_review":
         return {"key": "in_review", "now": "In review", "next": finish}
     after = ", then ".join([phrase for _, phrase in stages] + [finish]) if stages else f"{finish} once {who} finishes"
+    if who == COORDINATOR:
+        return {"key": f"coordinator:{'run' if run else 'queued'}", "now": f"With the {who}", "timed": True,
+                "next": "it hands the work to an agent, or wraps it up once that's done"}
     if status == "todo" and not run:
         return {"key": f"queued:{agent}", "now": f"Waiting for {who} to start", "timed": True, "next": after}
     return {"key": f"building:{agent}", "now": f"Building: {who}", "timed": True, "next": after}
@@ -981,6 +998,7 @@ class Bridge:
         agents = self.agents = {a["id"]: a.get("name") for a in call("GET", f"{base}/agents") or []}
         items = {}
         stalled, held, tracked = [], [], {}
+        rows, children = {}, {}
         for issue in call("GET", f"{base}/issues?status={OPEN_ISSUE}&limit=1000") or []:
             interactions = call("GET", f"/api/issues/{issue['id']}/interactions") or []
             pending = [i for i in interactions if i.get("status") == "pending"]
@@ -998,6 +1016,9 @@ class Bridge:
                 held.append((full, pending))
             if full and followed(full):
                 tracked[issue["id"]] = (full, asks)
+            rows[issue["id"]] = (issue, full, asks, pending)
+            if issue.get("parentId"):
+                children.setdefault(issue["parentId"], []).append(issue["id"])
             for i in asks:
                 item = items[f"i:{i['id']}"] = {
                     "type": "interaction", "kind": i.get("kind"), "id": i["id"], "created": i.get("createdAt") or "",
@@ -1007,6 +1028,21 @@ class Bridge:
                 images = images_of(full, i)
                 if images:
                     item["images"] = images
+        # An agent's issue under a followed one is followed too: the
+        # coordinator hands the work to a writer that way.
+        under = list(tracked)
+        while under:
+            for child in children.pop(under.pop(), []):
+                issue, full, asks, pending = rows[child]
+                if child in tracked:
+                    continue
+                if full is None:
+                    full = {**issue, **(call("GET", f"/api/issues/{child}") or {})}
+                    if full.get("executionBlocker") and not put_away(full):
+                        held.append((full, pending))
+                if kept(full):
+                    tracked[child] = (full, asks)
+                    under.append(child)
         # A status message whose issue isn't open any more gets its last word.
         for issue_id in [k for k in list(self.state["issues"]) if k not in tracked]:
             try:
@@ -1015,7 +1051,7 @@ class Bridge:
                 if "HTTP 404" not in str(err):
                     raise
                 issue = None
-            if issue is not None and not followed(issue):
+            if issue is not None and not kept(issue):
                 # Put away since: it's dropped, and its message left as it was.
                 del self.state["issues"][issue_id]
                 continue

@@ -704,7 +704,7 @@ async def hold_tests(tmp):
     check("a hold is cleared once, and pings don't repeat",
           len(pc.resolves) == 1 and pings(tg) == ["LAB-61 is held and needs you: the run it stopped wrote a log."])
     check("  ...and once it's gone the message moves on, keeping the note",
-          texts(tg, bb.token_of(f"s:{quick}"))[-1].split("\n")[1].startswith("Now: Waiting for Coordinator to start, since ")
+          texts(tg, bb.token_of(f"s:{quick}"))[-1].split("\n")[1].startswith("Now: With the Coordinator, since ")
           and "board-bridge cleared that at" in texts(tg, bb.token_of(f"s:{quick}"))[-1])
     check("  ...and the holds that went are forgotten", set(bridge.state["holds"]) == {uid(2000 + n) for n in range(61, 67)})
     check("every call clearing holds made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
@@ -841,6 +841,40 @@ async def status_tests(tmp):
     status = json.loads((pathlib.Path(tmp) / "status.json").read_text())
     check("status.json lists the issues being followed", status["issues"] == [])
     check("every call the status messages made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
+
+
+async def handoff_tests(tmp):
+    """LAB-225's shape: the coordinator files the work as an issue of its own
+    under Justin's, and blocks his on it."""
+    pc = FakePaperclip()
+    child = uid(81)
+    parent = pc.issue(80, status="blocked", by_user=True, title="Make the page", assigneeAgentId=COORDINATOR,
+                      blockedBy=[{"id": child, "identifier": "LAB-81", "status": "in_progress"}])
+    pc.issue(81, status="in_progress", parentId=parent, title="Choose a look, then build it", assigneeAgentId=CODEX,
+             workMode="planning")
+    pc.issue(82, status="in_progress", parentId=uid(71), assigneeAgentId=CODEX)
+    pc.issue(71, status="todo")
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    check("an agent's issue under one Justin filed gets its own status message; one under an agent's gets none",
+          sorted(c["token"] for c in tg.sent) == sorted([bb.token_of(f"s:{parent}"), bb.token_of(f"s:{child}")]))
+    shown = texts(tg, bb.token_of(f"s:{child}"))[-1].split("\n")
+    check("  ...which says where the work is",
+          shown[0] == "LAB-81 · Choose a look, then build it" and shown[1].startswith("Now: Planning: Codex, since "))
+    check("  ...and Justin's says what it waits on, not just that it's blocked",
+          texts(tg, bb.token_of(f"s:{parent}"))[-1].split("\n")[1:3] == [
+              "Now: Waiting on LAB-81", "Next: LAB-81 has its own message; Coordinator carries on once it is done"])
+    pc.issues[child].update(status="done", workProducts=[{"type": "pull_request", "url": "https://github.com/x/y/pull/4",
+                                                          "status": "ready_for_review", "isPrimary": True}])
+    pc.issues[parent]["blockedBy"][0]["status"] = "done"
+    await bridge.pass_once()
+    check("when the agent's issue is done with a PR, that's the one that says it's ready to land",
+          pings(tg) == ["LAB-81 is ready to land: PR 4 https://github.com/x/y/pull/4"]
+          and texts(tg, bb.token_of(f"s:{child}"))[-1].split("\n")[1] == "Now: Done"
+          and child not in bridge.state["issues"])
+    check("every call following the hand-off made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
 
 
 def shot(pc, n, title, run, kind="image/png"):
@@ -1096,6 +1130,8 @@ def main():
         run(hold_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(status_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(handoff_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(album_tests(tmp))
     routes_tests()
