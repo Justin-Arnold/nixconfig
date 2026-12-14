@@ -55,7 +55,7 @@ let
   # The UI skill the writers get (Claude Code, Codex and Antigravity): one
   # at a time, so a run can't mix them. ui-ux-pro-max is for the Phyle site
   # bake-off's second round. The Designer keeps frontend-design.
-  writerUi = "frontend-design";
+  writerUi = "ui-ux-pro-max";
   writerSkills = { ${writerUi} = skills.${writerUi}; };
 in
 {
