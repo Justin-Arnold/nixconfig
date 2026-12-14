@@ -137,8 +137,11 @@ in
       };
     }
     # Each nudged oneshot empties its folder as root as it starts (its own
-    # user can't), and waits after it stops, whether it worked or not.
+    # user can't), and waits after it stops, whether it worked or not. That
+    # wait spaces its passes out, so it has no start limit: hitting one fails
+    # the path unit until a reset, and a busy agent's runs did.
     // lib.genAttrs oneshots (consumer: {
+      startLimitIntervalSec = 0;
       serviceConfig = {
         ExecStartPre = [ "+${clear consumer}" ];
         ExecStopPost = [ "${pkgs.coreutils}/bin/sleep ${toString cfg.cooldownSeconds}" ];
@@ -147,6 +150,8 @@ in
     // lib.optionalAttrs bridge {
       board-bridge-kick = {
         description = "Tell board-bridge to read Paperclip now";
+        # Its 2s wait is its limit, like the oneshots'.
+        startLimitIntervalSec = 0;
         serviceConfig = {
           Type = "oneshot";
           ExecStart = [
