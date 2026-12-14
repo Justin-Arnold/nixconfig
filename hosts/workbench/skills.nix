@@ -8,6 +8,13 @@ let
     url = "https://raw.githubusercontent.com/anthropics/skills/${anthropicRev}/skills/${path}";
     inherit hash;
   };
+  # nextlevelbuilder/ui-ux-pro-max-skill, at the commit I tried it at.
+  uiUxProMax = pkgs.fetchFromGitHub {
+    owner = "nextlevelbuilder";
+    repo = "ui-ux-pro-max-skill";
+    rev = "dc798091282c826f85948d65968ac75492e62b9d";
+    hash = "sha256-l3i0Suir0ipNDqm6U9JxpfDGLCJOzJFGIaFpnFAonEI=";
+  };
 in
 {
   # Anthropic's design skill: pick a look, type and copy for the brief instead
@@ -17,5 +24,16 @@ in
     mkdir $out
     cp ${anthropic "frontend-design/SKILL.md" "sha256-2RlwY56fXDdoKserYAlNNfHHwfONcxvVY5ZWOu4QwdM="} $out/SKILL.md
     cp ${anthropic "frontend-design/LICENSE.txt" "sha256-DVQuDIgE45qn836wDaWnYhSdxoLXgpRRKH4RuTjpRZQ="} $out/LICENSE.txt
+  '';
+
+  # Picks a style, palette and fonts for the product from its own tables
+  # first, with scripts that only need Python's standard library. Second to
+  # frontend-design in December's installs. MIT. For the Phyle site
+  # bake-off's second round.
+  ui-ux-pro-max = pkgs.runCommand "skill-ui-ux-pro-max" { } ''
+    cp -r ${uiUxProMax}/.claude/skills/ui-ux-pro-max $out
+    chmod -R u+w $out
+    rm -r $out/scripts/tests
+    cp ${uiUxProMax}/LICENSE $out/LICENSE
   '';
 }

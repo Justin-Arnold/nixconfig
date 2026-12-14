@@ -52,6 +52,11 @@ let
   # For the agents that build or review UI, to look at what they made.
   browser = [ pageShots playwrightPython ];
   skills = import ./skills.nix { inherit pkgs; };
+  # The UI skill the writers get (Claude Code, Codex and Gemini): one at a
+  # time, so a run can't mix them. ui-ux-pro-max is for the Phyle site
+  # bake-off's second round. The Designer keeps frontend-design.
+  writerUi = "frontend-design";
+  writerSkills = { ${writerUi} = skills.${writerUi}; };
 in
 {
   options.workbench = {
@@ -144,7 +149,7 @@ in
         publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBVjskQXbXJKfQmngMV5VeXS54ounZqaWIn5OdDHN5ZQ paperclip-claude@agents";
         packages = [ pkgs.claude-code pkgs.nodejs ] ++ browser;
         skillsDir = ".claude/skills";
-        skills = { inherit (skills) frontend-design; };
+        skills = writerSkills;
       };
       codex = {
         uid = 3312;
@@ -155,7 +160,7 @@ in
         packages = [ inputs.codex-cli-nix.packages.${pkgs.stdenv.hostPlatform.system}.default pkgs.nodejs ] ++ browser;
         # Its CODEX_HOME is /paperclip/agent-codex/.codex, a link to this one.
         skillsDir = ".codex/skills";
-        skills = { inherit (skills) frontend-design; };
+        skills = writerSkills;
       };
       grok = {
         uid = 3313;
@@ -186,7 +191,7 @@ in
         # Not ~/.gemini/skills: Paperclip deletes that folder on every run
         # and copies its own skills in. The CLI reads ~/.agents/skills too.
         skillsDir = ".agents/skills";
-        skills = { inherit (skills) frontend-design; };
+        skills = writerSkills;
       };
     };
     workbench.github = {
@@ -233,7 +238,9 @@ in
         "L+ /paperclip/agent-codex/.codex - - - - ${homeOf "codex"}/.codex"
       ]
       # Skills from the store, one link each. Paperclip puts its own skills
-      # in the same folder for each run, and only touches those.
+      # in the same folder for each run, and only touches those. A skill of
+      # skills.nix the agent no longer gets is unlinked, so switching
+      # writerUi swaps one for the other.
       ++ lib.concatMap (name:
         let
           a = cfg.agents.${name};
@@ -242,6 +249,7 @@ in
           "d ${dirOf dir} 0755 ${userOf name} ${userOf name} - -"
           "d ${dir} 0755 ${userOf name} ${userOf name} - -"
         ] ++ lib.mapAttrsToList (skill: pkg: "L+ ${dir}/${skill} - - - - ${pkg}") a.skills
+        ++ map (skill: "r ${dir}/${skill}") (lib.subtractLists (lib.attrNames a.skills) (lib.attrNames skills))
       ) (lib.filter (name: cfg.agents.${name}.skills != { }) names);
 
     assertions = map (name: {
