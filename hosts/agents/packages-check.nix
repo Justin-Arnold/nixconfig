@@ -23,5 +23,6 @@ pkgs.linkFarm "agents-packages" {
   paperclip-events-python = import ./paperclip-events/python.nix { inherit pkgs; };
   agent-worktree = scripts.agentWorktree;
   agent-review = scripts.agentReview;
+  agy-paperclip = scripts.agyPaperclip;
   prune-worktrees = scripts.pruneWorktrees;
 }

@@ -39,6 +39,14 @@ in
     text = ''exec ${python}/bin/python3 "$@"'';
   };
 
+  # Antigravity's CLI behind Paperclip's Gemini adapter, under the name
+  # the adapter looks for. agy-paperclip.py says why.
+  agyPaperclip = pkgs.writeShellApplication {
+    name = "gemini";
+    runtimeEnv.AGY_PAPERCLIP_AGY = "${pkgs.antigravity-cli}/bin/agy";
+    text = ''exec ${pkgs.python3}/bin/python3 -I ${./agy-paperclip.py} "$@"'';
+  };
+
   pruneWorktrees = pkgs.writeShellApplication {
     name = "prune-worktrees";
     runtimeInputs = [ pkgs.git pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gnugrep ];

@@ -8,7 +8,7 @@
 # users are filtered too, since they fetch sources for the agents' builds.
 #
 # The harness agents are agent-claude, agent-codex, agent-grok,
-# agent-designer (Claude Code again, reviewing UI work) and agent-gemini:
+# agent-designer (Claude Code again, reviewing UI work) and agent-antigravity:
 # Paperclip itself logs in from its container on the agents VM, one SSH
 # environment each, ships the issue's worktree to ~/paperclip and runs the
 # vendor's CLI there. Each of these users holds its own vendor's login in its
@@ -48,12 +48,12 @@ let
     exec ${lib.getExe pkgs.gh} "$@"
   '';
 
-  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview pageShots playwrightPython pruneWorktrees;
+  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview agyPaperclip pageShots playwrightPython pruneWorktrees;
   # For the agents that build or review UI, to look at what they made.
   browser = [ pageShots playwrightPython ];
   skills = import ./skills.nix { inherit pkgs; };
-  # The UI skill the writers get (Claude Code, Codex and Gemini): one at a
-  # time, so a run can't mix them. ui-ux-pro-max is for the Phyle site
+  # The UI skill the writers get (Claude Code, Codex and Antigravity): one
+  # at a time, so a run can't mix them. ui-ux-pro-max is for the Phyle site
   # bake-off's second round. The Designer keeps frontend-design.
   writerUi = "frontend-design";
   writerSkills = { ${writerUi} = skills.${writerUi}; };
@@ -179,17 +179,17 @@ in
         skillsDir = ".claude/skills";
         skills = { inherit (skills) frontend-design; };
       };
-      # Gemini CLI, on Justin's Google login. Only takes issues assigned by
-      # hand for now.
-      gemini = {
+      # Antigravity's CLI (agy), on Justin's Google login. Paperclip runs it
+      # with its Gemini adapter, through agyPaperclip (agy-paperclip.py says
+      # why). Only takes issues assigned by hand for now.
+      antigravity = {
         uid = 3315;
         paperclip = true;
-        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOUELeoqd/oUfxQzJcqmTndeKqLowz2tppIVTpMVEE56 paperclip-gemini@agents";
-        # The -bin one: nixpkgs' gemini-cli is 0.47.0, from June, and this
-        # is 0.71.1.
-        packages = [ pkgs.gemini-cli-bin pkgs.nodejs ] ++ browser;
+        publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDlxpbg3ARAg7/4dRD8yTWbjb/gDk8D1tP3r1GHqWKx0 paperclip-antigravity@agents";
+        # agy on its own too, to sign in with.
+        packages = [ agyPaperclip pkgs.antigravity-cli pkgs.nodejs ] ++ browser;
         # Not ~/.gemini/skills: Paperclip deletes that folder on every run
-        # and copies its own skills in. The CLI reads ~/.agents/skills too.
+        # and copies its own skills in. agy reads ~/.agents/skills too.
         skillsDir = ".agents/skills";
         skills = writerSkills;
       };

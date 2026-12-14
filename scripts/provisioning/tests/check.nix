@@ -27,6 +27,11 @@ pkgs.runCommand "provisioning-tests"
       cat paperclip-agent-key.log
       exit 1
     fi
+    # agy-paperclip against a fake agy.
+    if ! python3 -I ${../../../hosts/workbench/tests/agy-paperclip-test.py} ${../../../hosts/workbench/agy-paperclip.py} >agy-paperclip.log 2>&1; then
+      cat agy-paperclip.log
+      exit 1
+    fi
     if ! python3 -I ${../../inference/tests/model-test-test.py} ${../../inference/model-test.py} >model-test.log 2>&1; then
       cat model-test.log
       exit 1

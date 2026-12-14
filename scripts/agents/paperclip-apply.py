@@ -28,7 +28,7 @@ what the spec names:
   spec lists, timed heartbeats, and whether they may create agents. Keys the
   spec leaves out are left alone. A Hermes agent that's missing is hired with
   its API key taken from the company secret named in apiKeySecret, and
-  approved. A harness agent (Claude Code, Codex, Grok Build, Gemini) is
+  approved. A harness agent (Claude Code, Codex, Grok Build, Antigravity) is
   hired the same way with the runner, SSH environment and instructions the
   spec names, and those are kept in line too. Other agents, like the concierge,
   join through an invite, so they're never created, and their adapter

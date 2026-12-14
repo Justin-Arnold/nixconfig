@@ -89,20 +89,20 @@
       }
     },
     {
-      "name": "workbench-gemini",
-      "description": "Gemini CLI on workbench, as agent-gemini with its own login there.",
+      "name": "workbench-antigravity",
+      "description": "Antigravity's CLI (agy) on workbench, as agent-antigravity with its own login there. Paperclip's Gemini adapter runs it.",
       "config": {
         "host": "10.0.0.153",
         "port": 22,
-        "username": "agent-gemini",
-        "remoteWorkspacePath": "/home/agent-gemini/paperclip",
+        "username": "agent-antigravity",
+        "remoteWorkspacePath": "/home/agent-antigravity/paperclip",
         "knownHosts": "10.0.0.153 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG/RwXCbrj59Ofw70dbmSSFzna6cCONCChDX8q0mghrm",
         "strictHostKeyChecking": true,
         "useHostAuth": true
       },
       "privateKey": {
         "sopsFile": "../../secrets/hosts/agents.yaml",
-        "path": "paperclip/environments/gemini/ssh-key"
+        "path": "paperclip/environments/antigravity/ssh-key"
       }
     }
   ],
@@ -465,15 +465,15 @@
       "canCreateAgents": false
     },
     {
-      "name": "Gemini",
+      "name": "Antigravity",
       "role": "engineer",
       "reportsTo": "Coordinator",
       "adapterType": "gemini_local",
       "runner": "legacy",
-      "environment": "workbench-gemini",
+      "environment": "workbench-antigravity",
       "adapterConfig": {
         "engine": "cli",
-        "model": "pro",
+        "model": "gemini-4-hydrogen-high",
         "command": "gemini",
         "timeoutSec": 3600
       },
