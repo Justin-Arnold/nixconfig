@@ -90,6 +90,7 @@ class Fake:
             issue(11, "todo", 5, active=True),
             {**issue(12, "in_progress", 5), "activeRecoveryAction": {"id": "ra12", "ownerType": "board"}},
             issue(13, "blocked", 5),
+            issue(14, "blocked", 1),
         ]
         self.details = {
             "i10": {"id": "i10", "executionBlocker": {"cause": "legacy_execution_requires_reconciliation",
@@ -98,7 +99,10 @@ class Fake:
             "i12": {"id": "i12", "executionBlocker": {"cause": "native_workspace_sync_out_unrecoverable"}},
             "i13": {"id": "i13", "archivedAt": "2026-11-03T17:55:15Z",
                     "executionBlocker": {"cause": "legacy_execution_requires_reconciliation"}},
+            # Held while Paperclip hands it between agents, a minute ago.
+            "i14": {"id": "i14", "executionBlocker": {"cause": "execution_owner_active", "runId": "r14"}},
         }
+        self.run_records = {"r10": {"id": "r10", "finishedAt": ago(10)}, "r14": {"id": "r14", "finishedAt": ago(1)}}
         self.interactions = {
             "i6": [ask("x1", prompt="Which bar replaces hyprpanel?", minutes=10),
                    ask("x2", prompt="And pnpm?", minutes=2), ask("x0", status="answered", minutes=30)],
@@ -154,6 +158,9 @@ class Fake:
                 return 200, self.asking
             assert query["status"] == ["in_progress"], query
             return 200, self.issues
+        if path.startswith("/api/heartbeat-runs/"):
+            rid = path.split("/")[3]
+            return (200, self.run_records[rid]) if rid in self.run_records else (404, {"error": "no run"})
         if path.startswith("/api/issues/") and path.endswith("/interactions"):
             return 200, self.interactions.get(path.split("/")[3], [])
         if path.startswith("/api/issues/") and path.count("/") == 3:
@@ -298,6 +305,9 @@ check("an issue with a run going isn't read for a hold, nor one in review",
       and ("GET", "/api/issues/i10") in fake.requests)
 check("an archived issue's hold raises nothing", ("paperclip/LAB-13", "HeldByPaperclip") not in sent
       and ("GET", "/api/issues/i13") in fake.requests)
+check("a hold whose stopped run ended under HOLD_GRACE ago raises nothing yet, since Paperclip may lift it itself",
+      ("paperclip/LAB-14", "HeldByPaperclip") not in sent and ("GET", "/api/heartbeat-runs/r14") in fake.requests
+      and ("GET", "/api/heartbeat-runs/r10") in fake.requests)
 check("reports to Kuma", fake.pushes == ["up"])
 check("only reads Paperclip", all(m == "GET" for m, p in fake.requests if p.startswith("/api/")))
 

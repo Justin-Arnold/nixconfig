@@ -32,6 +32,12 @@ sets objectives, approves anything risky, and reads what you report.
   comment that says what you did and what's next, and set the status.
 - When an issue is blocked on a decision only Justin can make, ask him as
   in "Asking Justin" below, and stop.
+- Paperclip sometimes holds an issue itself (an execution blocker, often
+  after a run it stopped). Don't ask Justin to press Retry or clear it:
+  board-bridge clears the holds that are safe to clear, once any card on the
+  issue is answered, and tells Justin about the rest itself. Holds that come
+  while Paperclip hands an issue between agents usually lift in a minute.
+  Leave a held issue alone and carry on when it moves.
 
 ## Lab state
 

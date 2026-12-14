@@ -120,6 +120,10 @@ TRIAGE_WAIT = datetime.timedelta(hours=1)
 HOLDABLE = {"blocked", "todo"}
 # The hold board-bridge clears itself when the stopped run did nothing.
 RECONCILE = "legacy_execution_requires_reconciliation"
+# How long a hold has to last before it's raised. Paperclip holds an issue for
+# a minute or so while it hands it between agents, then lifts it itself
+# (LAB-226's, twice on 2026-12-14). board-bridge waits as long.
+HOLD_GRACE = datetime.timedelta(minutes=5)
 APPROVALS = {
     "hire_agent": "a new agent",
     "approve_ceo_strategy": "the coordinator's strategy",
@@ -223,7 +227,7 @@ def watch(get, stuck_after, now, link=None):
     # blocked on the board, which only the board itself can do (Paperclip
     # refuses agents that name it). Issues blocked on other issues don't count.
     for issue in get(f"{base}/issues?status={ASKING_ISSUE}&limit=1000"):
-        held(get, issue, alerts, link)
+        held(get, issue, alerts, link, now)
         waiting = pending(get, issue)
         descriptor = issue.get("unblockDescriptor") or {}
         if waiting:
@@ -346,17 +350,23 @@ def untriaged(found, rules, now):
     return waiting
 
 
-def held(get, issue, alerts, link):
+def held(get, issue, alerts, link, now):
     """HeldByPaperclip, for an issue Paperclip holds. The issue list leaves
     the hold out, so this reads the issue itself, but only where a hold can
     sit: blocked or todo with nothing running, or with a recovery action.
-    An archived issue is put away, so its hold is nobody's business."""
+    An archived issue is put away, so its hold is nobody's business. A hold
+    dates from the run it stopped, and waits HOLD_GRACE from then; one with
+    no run is raised at once."""
     if not ((issue.get("status") in HOLDABLE and not issue.get("activeRun")) or issue.get("activeRecoveryAction")):
         return
     detail = get(f"/api/issues/{issue['id']}") or {}
     blocker = detail.get("executionBlocker")
     if not blocker or detail.get("archivedAt") or detail.get("hiddenAt"):
         return
+    if blocker.get("runId"):
+        stopped = when((get(f"/api/heartbeat-runs/{blocker['runId']}") or {}).get("finishedAt"))
+        if stopped is not None and now - stopped < HOLD_GRACE:
+            return
     name = issue["identifier"]
     if blocker.get("cause") == RECONCILE:
         text = (f"{name} is held by Paperclip after a run it stopped. board-bridge clears it if that run did nothing; "

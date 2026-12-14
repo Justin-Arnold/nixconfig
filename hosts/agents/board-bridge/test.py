@@ -664,7 +664,7 @@ async def hold_tests(tmp):
     hold(pc, 66, owner="agent")
     hold(pc, 68, by_user=True, archivedAt="2026-11-03T17:55:15Z")
     tg = FakeChannel("Telegram")
-    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB", hold_grace=0)
     bridge.channels = [tg]
     await bridge.pass_once()
     check("a hold isn't cleared while a card waits on its issue, nor any that isn't the narrow case", pc.resolves == [])
@@ -717,18 +717,43 @@ async def hold_tests(tmp):
     pc = FakePaperclip()
     quiet, run, action = hold(pc, 69)
     pc.issues[quiet]["activeRecoveryAction"] = None
-    bridge = bb.Bridge(pc, folder(tmp, "inactive"), "https://paperclip.example/LAB")
+    bridge = bb.Bridge(pc, folder(tmp, "inactive"), "https://paperclip.example/LAB", hold_grace=0)
     bridge.channels = [FakeChannel("Telegram")]
     await bridge.pass_once()
     check("a hold whose recovery action Paperclip doesn't show as active is still cleared, by the hold's own id",
           [(i, b["actionId"]) for i, b in pc.resolves] == [(quiet, action)])
+
+    # A hold Paperclip lifts by itself, as it did twice on LAB-226 while it
+    # handed the issue between agents: never Justin's.
+    pc = FakePaperclip()
+    handing, _, lifted = hold(pc, 90, by_user=True, cause="execution_owner_active")
+    lasting, _, stays = hold(pc, 91, by_user=True, cause="execution_owner_active")
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, folder(tmp, "grace"), "https://paperclip.example/LAB")
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    until = bb.when(bridge.state["holds"][lifted]["seen"]) + datetime.timedelta(seconds=bb.HOLD_GRACE)
+    check("a new hold that isn't the narrow case waits HOLD_GRACE before it's Justin's: no ping yet",
+          bridge.verdicts[handing]["verdict"] == "settling" and pings(tg) == [] and pc.resolves == [])
+    check("  ...its status message says so, and when it becomes his",
+          f"Now: Held by Paperclip, seeing if it lifts it itself\nNext: it needs you if it's still held at {until:%H:%M} UTC"
+          in texts(tg, bb.token_of(f"s:{handing}"))[-1])
+    check("  ...and the bridge looks again when the grace is up", bridge.due is not None and bridge.due <= until)
+    pc.issues[handing].update(executionBlocker=None, activeRecoveryAction=None, status="in_progress")
+    await bridge.pass_once()
+    check("a hold Paperclip lifts within the grace never pings, and is forgotten",
+          pings(tg) == [] and lifted not in bridge.state["holds"] and stays in bridge.state["holds"])
+    bridge.state["holds"][stays]["seen"] = bb.iso(bb.now() - datetime.timedelta(seconds=bb.HOLD_GRACE + 1))
+    await bridge.pass_once()
+    check("one that outlasts the grace is Justin's, with one ping",
+          pings(tg) == ["LAB-91 is held and needs you: Paperclip holds it for execution_owner_active."])
 
     # Paperclip refusing the clear: tried again, then left to Justin.
     pc = FakePaperclip()
     stuck, _, _ = hold(pc, 67, by_user=True)
     pc.refuse_resolve = "Active recovery action not found"
     tg = FakeChannel("Telegram")
-    bridge = bb.Bridge(pc, folder(tmp, "refused"), "https://paperclip.example/LAB")
+    bridge = bb.Bridge(pc, folder(tmp, "refused"), "https://paperclip.example/LAB", hold_grace=0)
     bridge.channels = [tg]
     for _ in range(4):
         await bridge.pass_once()
@@ -747,13 +772,14 @@ async def status_tests(tmp):
     pc.issue(71, status="todo")
     pc.issue(77, status="blocked", by_user=True, archivedAt="2026-11-03T17:55:15Z")
     pc.issue(78, status="blocked", by_user=True, title="Smoke test 1212abcd: researcher asks the board")
+    pc.issue(79, status="todo", by_user=True, title="Phyle site bake-off: entry", kvLabels={"eval": "phyle-site"})
     tg = FakeChannel("Telegram")
     bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB")
     bridge.channels = [tg]
     await bridge.pass_once()
     token = bb.token_of(f"s:{filed}")
     check("an issue a person filed gets one status message, quietly, with a link and no buttons; an agent's, an "
-          "archived one and a smoke test's get none",
+          "archived one, a smoke test's and an eval run's get none",
           [c["token"] for c in tg.sent] == [token] and tg.sent[0]["quiet"] and tg.sent[0]["rows"] == []
           and tg.sent[0]["url"] == "https://paperclip.example/LAB/issues/LAB-70")
     first = tg.sent[0]["text"]

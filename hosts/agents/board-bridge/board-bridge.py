@@ -59,10 +59,13 @@ hold. The bridge resolves it only when all of these are true:
 
 Then it resolves the hold as restored, with the issue back in todo and the
 evidence built from those facts, and records the clear in status.json under
-`cleared`. Anything else is Justin's: agent-watch raises HeldByPaperclip.
+`cleared`. Anything else is Justin's once it has lasted HOLD_GRACE, since
+Paperclip lifts some holds by itself while it hands an issue between agents:
+agent-watch raises HeldByPaperclip.
 
 Each issue a person filed gets one status message, from filing until it's
-done or cancelled, unless it's archived or one of smoke-e2e's, and so does
+done or cancelled, unless it's archived, one of smoke-e2e's or an eval run
+(they name their agent, and the bake-offs are blind), and so does
 each issue an agent files under one of those, like the coordinator's
 hand-off to the agent that builds it: its title, what's happening now and what's next, its
 pull request, and a link. It's edited in place as the issue moves on, and
@@ -147,6 +150,10 @@ RECONCILE = "legacy_execution_requires_reconciliation"
 QUICK_RUN = 30
 # Clears Paperclip refuses before the hold is left to Justin.
 CLEAR_TRIES = 3
+# How long a hold has to last before it's Justin's. Paperclip holds an issue
+# for a minute or so while it hands it between agents, then lifts it itself
+# (LAB-226's, twice on 2026-12-14); the one the bridge clears goes at once.
+HOLD_GRACE = 300
 # The agent whose review stage is the design's; any other agent's is code.
 DESIGNER = "Designer"
 # The agent that routes issues and wraps them up; it never builds one.
@@ -797,9 +804,11 @@ def put_away(issue):
 
 
 def kept(issue):
-    """Not put away, and not one of smoke-e2e's, which it files as the board
-    too and leaves open as a record."""
-    return not put_away(issue) and not (issue.get("title") or "").startswith(SMOKE)
+    """Not put away, not one of smoke-e2e's, which it files as the board too
+    and leaves open as a record, and not an eval run, whose message would
+    name its agent."""
+    return not put_away(issue) and not (issue.get("title") or "").startswith(SMOKE) \
+        and not (issue.get("kvLabels") or {}).get("eval")
 
 
 def followed(issue):
@@ -831,7 +840,7 @@ def phase_of(issue, asks, hold, agents):
         asker = agents.get(asks[0].get("createdByAgentId")) or who
         if hold and hold["verdict"] == "needs":
             then = f"answer it, then Paperclip's hold needs you: {hold['why']}"
-        elif hold:
+        elif hold and hold["verdict"] != "settling":
             then = f"board-bridge clears Paperclip's hold and {asker} carries on once you answer"
         else:
             then = f"{asker} carries on once you answer"
@@ -843,6 +852,9 @@ def phase_of(issue, asks, hold, agents):
         if hold["verdict"] == "waiting":
             return {"key": "held:waiting", "now": "Held by Paperclip after a run it stopped",
                     "next": f"board-bridge clears it once {hold['why']}"}
+        if hold["verdict"] == "settling":
+            return {"key": "held:settling", "now": "Held by Paperclip, seeing if it lifts it itself",
+                    "next": f"it needs you if it's still held at {when(hold['why']):%H:%M} UTC"}
         return {"key": "held:needs", "now": "Held by Paperclip", "next": f"needs you: {hold['why']}"}
     state = issue.get("executionState") or {}
     participant = state.get("currentParticipant") or {}
@@ -920,9 +932,10 @@ def status_text(entry, issue, phase, at):
 
 class Bridge:
     def __init__(self, paperclip, state_dir, link=None, prefix="LAB", poll=20, retry=20,
-                 grace=REVIEW_GRACE, rewake=REWAKE):
+                 grace=REVIEW_GRACE, rewake=REWAKE, hold_grace=HOLD_GRACE):
         self.paperclip = paperclip
         self.grace = datetime.timedelta(seconds=grace)
+        self.hold_grace = datetime.timedelta(seconds=hold_grace)
         self.rewake = datetime.timedelta(seconds=rewake)
         # Issues whose review waits on an agent, from the last read, and when
         # the next of them is due a wake.
@@ -1224,7 +1237,7 @@ class Bridge:
         """Clear each hold that's safe to (see the top), and keep what was
         made of every hold for the status messages."""
         holds = self.state["holds"]
-        verdicts, live = {}, set()
+        verdicts, live, due = {}, set(), []
         for issue, pending in self.held:
             blocker = issue["executionBlocker"]
             key = blocker.get("recoveryActionId") or f"run:{blocker.get('runId')}"
@@ -1257,10 +1270,17 @@ class Bridge:
                                               + self.status["cleared"])[:20]
                     log.info("cleared Paperclip's hold on %s: its run %s did nothing", issue.get("identifier"),
                              facts["run"]["id"])
+            if verdict == "needs":
+                until = when(memory["seen"]) + self.hold_grace
+                if now() < until:
+                    verdict, why = "settling", iso(until)
+                    due.append(until)
             verdicts[issue["id"]] = {"verdict": verdict, "why": why, "action": key}
         for key in [k for k in holds if k not in live]:
             del holds[key]
         self.verdicts = verdicts
+        # Look again when a hold's grace is up, as for a review's wake.
+        self.due = min([d for d in [self.due, *due] if d is not None], default=None)
 
     # Status messages.
 
