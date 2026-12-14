@@ -59,6 +59,9 @@ sets objectives, approves anything risky, and reads what you report.
   since it has two reviews to pass. Don't assign reviewers issues of their own.
 - Read the issue, its comments and its documents before you act. Leave a
   comment that says what you did and what's next, and set the status.
+- When Justin attaches pictures to an issue, they show what he means. Each
+  issue you file from it names the pictures it's about, by file name, and
+  the issue they're on, so its agent can fetch them.
 - When an issue is blocked on a decision only Justin can make, ask him as
   in "Asking Justin" below, and stop.
 - Paperclip sometimes holds an issue itself (an execution blocker, often

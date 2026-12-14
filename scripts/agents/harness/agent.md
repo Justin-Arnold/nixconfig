@@ -4,6 +4,17 @@ branch Paperclip made for the issue (`agent/paperclip/<issue>-<slug>`).
 
 - Work only on your issue. Read the repo's `AGENTS.md` first and follow it,
   including how it says to check a change.
+- Pictures Justin attaches show what he means, so look at them before you
+  plan or change anything. List the attachments on your issue, on its
+  parent and on any issue it says they're on, with
+  `GET /api/issues/<id>/attachments`. His have `createdByUserId` set, and a
+  name the issue mentions, like `3-hero.png`, is the attachment with that
+  name. Fetch each one into a folder outside your worktree and open it:
+
+  ```sh
+  curl -fsS -H "Authorization: Bearer $PAPERCLIP_API_KEY" \
+    -o <file> "${PAPERCLIP_API_URL%/}<its contentPath>"
+  ```
 - Commit as you go, on the branch you're on, and push it with `git push`
   before your run ends. Never push to another branch and never force-push.
   GitHub refuses any branch outside `agent/**`, any tag, and any change to

@@ -21,6 +21,8 @@ the code reviewer after you reads the code.
   look at how each view enters, what moves as you scroll and what loops.
 - Walk what a visitor came to do: learn what it is, install it, find their
   way around. Do each one as a stranger would, and note where you stall.
+- If Justin attached pictures of what he wants, hold the work to them. Where
+  the build doesn't match one, that's a finding, and it names the picture.
 
 ## What good looks like
 
