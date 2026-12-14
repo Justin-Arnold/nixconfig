@@ -25,8 +25,12 @@ From 2026.1207 the fake also keeps a run, its log, an issue's comments,
 resolving a recovery action and an attachment's content, for Paperclip's
 holds, status messages and a card's images. The tests check that a hold is
 cleared only in the narrow case, waits while a card is pending, and is left
-to Justin when its run wrote a log, left comments, wasn't Paperclip's, ran
-long or isn't the board's to clear; that a status message goes once,
+to Justin when its run wrote a log (Paperclip's own notices don't count),
+left comments, wasn't Paperclip's, ran long or isn't the board's to clear;
+that a hold on a review is cleared only when it's on the reviewer's own run,
+stopped as it handed the issue on, with the writer run since, left in review
+with the reviewer woken straight after, and given to Justin after three
+clears of the same run; that a status message goes once,
 quietly, is edited as the phase changes, pings once when the issue is ready
 to land or held, and is dropped once done; and that a card's images go
 just before it as an album, through Telegram as photos or as files.
@@ -636,6 +640,38 @@ def hold(pc, n, cause=bb.RECONCILE, owner="board", source="automation", seconds=
     return issue, run, action
 
 
+def review_hold(pc, n, error=bb.HANDED_ON, agent=REVIEWER, writer_ran=True):
+    """LAB-244's: the Reviewer asked for changes, Paperclip stopped its run as
+    that handed the issue to Codex, and when Codex sent it back Paperclip held
+    the review on that run."""
+    run, action = uid(1000 + n), uid(2000 + n)
+    issue = pc.issue(n, status="in_review", by_user=True, assigneeAgentId=REVIEWER, statusVersion=15,
+                     executionState={"status": "pending", "currentStageId": f"s{n}", "currentStageType": "review",
+                                     "currentParticipant": {"type": "agent", "agentId": REVIEWER, "userId": None},
+                                     "returnAssignee": {"type": "agent", "agentId": CODEX, "userId": None}},
+                     activeRecoveryAction={"id": action, "ownerType": "board", "status": "active", "cause": bb.RECONCILE},
+                     executionBlocker={"recoveryActionId": action, "runId": run, "agentId": agent, "cause": bb.RECONCILE,
+                                       "runStatus": "cancelled"})
+    pc.run_records[run] = {"id": run, "issueId": issue, "agentId": agent, "invocationSource": "assignment",
+                           "status": "cancelled", "errorCode": error, "createdAt": "2026-12-14T19:39:08Z",
+                           "startedAt": "2026-12-14T19:39:08Z", "finishedAt": "2026-12-14T19:43:44Z",
+                           "lastOutputBytes": 73869}
+    pc.logs[run] = '{"chunk":"[hermes-gateway] creating run\\n"}\n'
+    if writer_ran:
+        pc.runs.append({"id": f"w{n}", "agentId": CODEX, "issueId": issue, "createdAt": "2026-12-14T19:43:46Z"})
+    return issue, run, action
+
+
+def rehold(pc, issue, run, n):
+    """Paperclip holding the review again, as it does a second after any clear
+    the reviewer's wake doesn't beat."""
+    action = uid(3000 + n)
+    pc.issues[issue].update(activeRecoveryAction={"id": action, "ownerType": "board", "status": "active",
+                                                  "cause": bb.RECONCILE},
+                            executionBlocker={"recoveryActionId": action, "runId": run, "agentId": REVIEWER,
+                                              "cause": bb.RECONCILE, "runStatus": "cancelled"})
+
+
 def folder(tmp, name):
     path = pathlib.Path(tmp) / name
     path.mkdir()
@@ -652,11 +688,65 @@ def pings(channel):
             and ("is held" in c["text"] or "ready to land" in c["text"])]
 
 
+async def review_hold_tests(tmp):
+    pc = FakePaperclip()
+    held, run, action = review_hold(pc, 80)
+    review_hold(pc, 81, error="process_lost")
+    review_hold(pc, 82, writer_ran=False)
+    review_hold(pc, 83, agent=DESIGNER)
+    tg = FakeChannel("Telegram")
+    bridge = bb.Bridge(pc, tmp, "https://paperclip.example/LAB", hold_grace=0)
+    bridge.channels = [tg]
+    await bridge.pass_once()
+    body = pc.resolves[0][1] if len(pc.resolves) == 1 else {}
+    check("a hold on the reviewer's run, stopped as it handed the issue on, is resolved as restored, left in review",
+          [i for i, _ in pc.resolves] == [held] and body == {
+              "actionId": action, "outcome": "restored", "sourceIssueStatus": "in_review",
+              "resolutionNote": f"Cleared by board-bridge: Paperclip stopped Reviewer's run {run} as its verdict handed "
+                                "LAB-80 to Codex, who has run since, so this is a new round. Waking Reviewer for it."})
+    calls = [(m, p.split("?")[0]) for m, p, _ in pc.calls]
+    at = calls.index(("POST", f"/api/issues/{held}/recovery-actions/resolve"))
+    check("  ...and the reviewer is woken for the review straight after, before Paperclip can hold it again",
+          calls[at + 1] == ("POST", f"/api/agents/{REVIEWER}/wakeup")
+          and pc.wakes == [(REVIEWER, {"source": "assignment", "triggerDetail": "system",
+                                       "reason": "execution_review_requested",
+                                       "payload": {"issueId": held, "mutation": "update"}})])
+    why = {pc.issues[i]["identifier"]: (v["verdict"], v["why"]) for i, v in bridge.verdicts.items()}
+    check("  ...but not when the run ended some other way, the writer hasn't run since, or the run isn't the reviewer's",
+          why["LAB-81"] == ("needs", "the reviewer's run it stopped ended process_lost, not as it handed the issue on")
+          and why["LAB-82"] == ("needs", "the writer hasn't run on it since the reviewer's run it stopped")
+          and why["LAB-83"] == ("needs", "a review stage waits on it, and the run it stopped isn't the reviewer's"))
+    check("  ...and its status message says board-bridge cleared it",
+          "Now: Held by Paperclip after a run it stopped; board-bridge cleared it\nNext: Reviewer carries on"
+          in texts(tg, bb.token_of(f"s:{held}"))[-1])
+    check("every call clearing a review's hold made is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls))
+
+    # Paperclip skips the wake and holds the review again each time.
+    pc = FakePaperclip()
+    held, run, _ = review_hold(pc, 84)
+    skipped = {"status": "skipped", "reason": "issue_execution_recovery", "message": "The run stopped before it finished"}
+    pc.wake_answers = [skipped] * 4
+    bridge = bb.Bridge(pc, folder(tmp, "again"), "https://paperclip.example/LAB", hold_grace=0)
+    bridge.channels = [FakeChannel("Telegram")]
+    await bridge.pass_once()
+    check("a skipped wake is a failed clear, tried again",
+          bridge.verdicts[held] == {"verdict": "waiting", "why": "board-bridge tries again", "action": uid(2084)})
+    for n in (1, 2, 3):
+        rehold(pc, held, run, 840 + n)
+        await bridge.pass_once()
+    check("  ...and once one run's been cleared three times, under new holds too, it's Justin's",
+          len(pc.wakes) == 3 and bridge.verdicts[held]["why"]
+          == "Paperclip held it again after board-bridge cleared it 3 times")
+    pc.issues[held].update(executionBlocker=None, activeRecoveryAction=None)
+    await bridge.pass_once()
+    check("  ...and the count is forgotten once no hold names the run", bridge.state["review_clears"] == {})
+
+
 async def hold_tests(tmp):
     pc = FakePaperclip()
     quick, run, action = hold(pc, 60, by_user=True)
     card = pc.ask(1, quick, "request_confirmation", {"version": 1, "prompt": "Approve the plan?"}, title="Approve the plan")
-    hold(pc, 61, log='{"chunk":"[paperclip] starting"}\n', by_user=True)
+    hold(pc, 61, log='{"chunk":"[paperclip] starting"}\n{"chunk":"[hermes-gateway] creating run\\n"}\n', by_user=True)
     hold(pc, 62, comment=True)
     hold(pc, 63, source="assignment")
     hold(pc, 64, seconds=45)
@@ -722,6 +812,26 @@ async def hold_tests(tmp):
     await bridge.pass_once()
     check("a hold whose recovery action Paperclip doesn't show as active is still cleared, by the hold's own id",
           [(i, b["actionId"]) for i, b in pc.resolves] == [(quiet, action)])
+
+    # LAB-244's: the stopped run's log is one line, Paperclip's own notice.
+    pc = FakePaperclip()
+    noticed, _, _ = hold(pc, 70, log='{"ts":"2026-12-14T18:10:55.069Z","stream":"stdout","chunk":"[paperclip] Execution '
+                                     'workspace reuse freshness action \\"replace\\" because execution workspace '
+                                     'configuration changed: environment.\\n","seq":1}\n')
+    unseen, _, _ = hold(pc, 71, log='{"chunk":"[paperclip] starting\\n"}\n')
+    pc.run_records[uid(1071)]["lastOutputBytes"] = 4096
+    bridge = bb.Bridge(pc, folder(tmp, "notice"), "https://paperclip.example/LAB", hold_grace=0)
+    bridge.channels = [FakeChannel("Telegram")]
+    await bridge.pass_once()
+    evidence = pc.resolves[0][1]["executionReconciliation"]["outcomeEvidence"] if pc.resolves else ""
+    check("a hold whose stopped run logged only Paperclip's own notices is cleared",
+          [i for i, _ in pc.resolves] == [noticed] and ", its log has only Paperclip's own notices, and it left no "
+                                                        "comments on LAB-70." in evidence)
+    check("  ...but not when the run wrote more than its log shows",
+          bridge.verdicts[unseen]["why"] == "the run it stopped wrote a log")
+    check("agent_lines keeps the agent's lines and anything that isn't a log entry",
+          bb.agent_lines('{"chunk":"[paperclip] a\\nhello\\n"}\n\nnot json\n[1]\n{"chunk":"[paperclip] b"}\n')
+          == ["hello", "not json", "[1]"])
 
     # A hold Paperclip lifts by itself, as it did twice on LAB-226 while it
     # handed the issue between agents: never Justin's.
@@ -1232,6 +1342,8 @@ def main():
         run(telegram_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(hold_tests(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        run(review_hold_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         run(status_tests(tmp))
     with tempfile.TemporaryDirectory() as tmp:

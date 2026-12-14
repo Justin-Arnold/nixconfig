@@ -53,13 +53,33 @@ hold. The bridge resolves it only when all of these are true:
 - the hold is for a run to reconcile (RECONCILE), and its recovery action
   is the board's;
 - Paperclip started that run itself (automation), it lasted under
-  QUICK_RUN seconds, its log is empty and it left no comments;
+  QUICK_RUN seconds, its log is empty or holds only Paperclip's own notices
+  (lines starting NOTICE), and it left no comments;
 - no question or confirmation is waiting on the issue. If one is, it waits
   for the answer, since clearing wakes the agent.
 
 Then it resolves the hold as restored, with the issue back in todo and the
 evidence built from those facts, and records the clear in status.json under
-`cleared`. Anything else is Justin's once it has lasted HOLD_GRACE, since
+`cleared`.
+
+A hold on a review stage is another case. Paperclip stops an agent's run
+when the agent hands the issue on, and it can't pick a Hermes agent's run
+up again. So when a Hermes reviewer asks for changes and the writer sends
+the issue back, Paperclip holds the review on the reviewer's stopped run
+(LAB-244's) and skips every wake. It can't go back to todo, which would
+skip the stage, and Paperclip raises it again a second after it's resolved
+any other way. The bridge clears it when:
+
+- the hold is for a run to reconcile and its recovery action is the
+  board's, as above, and no card is waiting and nothing is running;
+- the run it stopped is the current reviewer's, on this issue, stopped as
+  it handed the issue on (HANDED_ON);
+- the writer has run on the issue since, so this is a new round;
+- the bridge hasn't cleared a hold for that run CLEAR_TRIES times already.
+
+Then it resolves the hold as restored, leaving the issue in review, and
+wakes the reviewer in the same breath, before Paperclip can hold it again.
+Anything else is Justin's once it has lasted HOLD_GRACE, since
 Paperclip lifts some holds by itself while it hands an issue between agents:
 agent-watch raises HeldByPaperclip.
 
@@ -148,7 +168,13 @@ ROW = 5
 # The hold the bridge clears, and how short the stopped run has to be.
 RECONCILE = "legacy_execution_requires_reconciliation"
 QUICK_RUN = 30
-# Clears Paperclip refuses before the hold is left to Justin.
+# How Paperclip's own lines in a run's log start. LAB-244's stopped run had
+# one, about reusing the workspace, and nothing from the agent.
+NOTICE = "[paperclip] "
+# How a run ends when Paperclip stops it as its agent hands the issue on.
+HANDED_ON = "issue_reassigned"
+# Clears Paperclip refuses before the hold is left to Justin, and the most a
+# reviewer's stopped run is cleared, since Paperclip holds it again.
 CLEAR_TRIES = 3
 # How long a hold has to last before it's Justin's. Paperclip holds an issue
 # for a minute or so while it hands it between agents, then lifts it itself
@@ -190,6 +216,22 @@ def trim(text, limit):
 
 def line(text, limit):
     return trim(" ".join(str(text or "").split()), limit)
+
+
+def agent_lines(log):
+    """The lines of a run's log (one JSON entry a line, its text in "chunk")
+    that aren't Paperclip's own notices. A line that isn't an entry counts."""
+    lines = []
+    for raw in log.splitlines():
+        try:
+            chunk = json.loads(raw).get("chunk") if raw.strip() else ""
+        except (ValueError, AttributeError):
+            chunk = None
+        if not isinstance(chunk, str):
+            lines.append(raw)
+            continue
+        lines += [part for part in chunk.splitlines() if part.strip() and not part.startswith(NOTICE)]
+    return lines
 
 
 def allowed(method, path):
@@ -971,6 +1013,8 @@ class Bridge:
         self.state.setdefault("reviews", {})
         self.state.setdefault("issues", {})
         self.state.setdefault("holds", {})
+        # How often each reviewer's stopped run has been cleared, by run id.
+        self.state.setdefault("review_clears", {})
         try:
             self.status = json.loads((self.dir / "status.json").read_text())
         except (FileNotFoundError, ValueError):
@@ -1198,8 +1242,9 @@ class Bridge:
             return "waiting", "the card is answered", None
         if issue.get("activeRun"):
             return "waiting", "the run going ends", None
-        if (issue.get("executionState") or {}).get("status") == "pending":
-            return "needs", "a review stage waits on it, and todo would skip it", None
+        state = issue.get("executionState") or {}
+        if state.get("status") == "pending":
+            return self.judge_review_hold(issue, state, run_id, action["id"])
         call = self.paperclip.call
         run = call("GET", f"/api/heartbeat-runs/{run_id}") or {}
         if run.get("invocationSource") != "automation":
@@ -1211,22 +1256,53 @@ class Bridge:
         seconds = (when(run["finishedAt"]) - when(run.get("startedAt") or run["createdAt"])).total_seconds()
         if seconds >= QUICK_RUN:
             return "needs", f"the run it stopped went on for {seconds:.0f} s", None
-        output = call("GET", f"/api/heartbeat-runs/{run_id}/log") or {}
-        if (output.get("content") or "").strip() or run.get("lastOutputBytes"):
+        content = (call("GET", f"/api/heartbeat-runs/{run_id}/log") or {}).get("content") or ""
+        # Output the log doesn't show is output too.
+        if agent_lines(content) or (run.get("lastOutputBytes") or 0) > len(content.encode()):
             return "needs", "the run it stopped wrote a log", None
         comments = call("GET", f"/api/issues/{issue['id']}/comments?order=desc&limit=100") or []
         if any(run_id in (c.get("createdByRunId"), c.get("derivedCreatedByRunId")) for c in comments):
             return "needs", "the run it stopped left comments", None
-        return "clear", None, {"run": run, "seconds": seconds, "action": action["id"]}
+        return "clear", None, {"run": run, "seconds": seconds, "action": action["id"], "notices": bool(content.strip())}
+
+    def judge_review_hold(self, issue, state, run_id, action_id):
+        """judge_hold for a hold on a review stage (see the top)."""
+        reviewer = (state.get("currentParticipant") or {}).get("agentId")
+        writer = (state.get("returnAssignee") or {}).get("agentId")
+        call = self.paperclip.call
+        run = call("GET", f"/api/heartbeat-runs/{run_id}") or {}
+        if issue.get("status") != "in_review" or not reviewer or run.get("agentId") != reviewer:
+            return "needs", "a review stage waits on it, and the run it stopped isn't the reviewer's", None
+        if run.get("issueId") != issue["id"]:
+            return "needs", "the run it stopped was on another issue", None
+        if not run.get("finishedAt"):
+            return "waiting", "the run it stopped ends", None
+        if run.get("errorCode") != HANDED_ON:
+            return "needs", (f"the reviewer's run it stopped ended {line(run.get('errorCode') or run.get('status'), 80)}, "
+                             "not as it handed the issue on"), None
+        cleared = self.state["review_clears"].get(run_id, 0)
+        if cleared >= CLEAR_TRIES:
+            return "needs", f"Paperclip held it again after board-bridge cleared it {cleared} times", None
+        stopped = when(run["finishedAt"])
+        runs = call("GET", f"/api/companies/{self.company}/heartbeat-runs?limit=200") or []
+        if not writer or not any(r.get("issueId") == issue["id"] and r.get("agentId") == writer and r.get("createdAt")
+                                 and when(r["createdAt"]) > stopped for r in runs):
+            return "needs", "the writer hasn't run on it since the reviewer's run it stopped", None
+        seconds = (stopped - when(run.get("startedAt") or run["createdAt"])).total_seconds()
+        return "clear", None, {"run": run, "seconds": seconds, "action": action_id, "reviewer": reviewer,
+                               "writer": writer}
 
     def resolve_hold(self, issue, facts):
         """Resolve the hold the way LAB-224's was by hand: restored, back to
         todo, the run stopped and nothing done. Returns the evidence."""
+        if facts.get("reviewer"):
+            return self.resolve_review_hold(issue, facts)
         run = facts["run"]
         evidence = (f"board-bridge checked run {run['id']}: Paperclip started it itself ({run['invocationSource']}), "
                     f"it ran {facts['seconds']:.1f} s and ended {run.get('status') or 'stopped'}"
                     + (f" ({line(run['errorCode'], 80)})" if run.get("errorCode") else "")
-                    + f", its log is empty, and it left no comments on {issue.get('identifier')}. "
+                    + (", its log has only Paperclip's own notices" if facts.get("notices") else ", its log is empty")
+                    + f", and it left no comments on {issue.get('identifier')}. "
                     "It did nothing, so there's nothing to reconcile.")
         self.paperclip.call("POST", f"/api/issues/{issue['id']}/recovery-actions/resolve", {
             "actionId": facts["action"], "outcome": "restored", "sourceIssueStatus": "todo",
@@ -1234,6 +1310,24 @@ class Bridge:
                                         "outcomeEvidence": evidence},
             "resolutionNote": "Cleared by board-bridge: the run Paperclip stopped did nothing, so the work carries on."})
         return evidence
+
+    def resolve_review_hold(self, issue, facts):
+        """Resolve a hold on a review the way LAB-244's was by hand: restored
+        and left in review, then the reviewer woken at once, before Paperclip
+        holds it again. Paperclip skipping the wake counts as a failed clear."""
+        run, reviewer = facts["run"], facts["reviewer"]
+        name = self.agents.get(reviewer) or "the reviewer"
+        note = (f"Cleared by board-bridge: Paperclip stopped {name}'s run {run['id']} as its verdict handed "
+                f"{issue.get('identifier')} to {self.agents.get(facts['writer']) or 'the writer'}, who has run since, "
+                f"so this is a new round. Waking {name} for it.")
+        self.paperclip.call("POST", f"/api/issues/{issue['id']}/recovery-actions/resolve", {
+            "actionId": facts["action"], "outcome": "restored", "sourceIssueStatus": "in_review", "resolutionNote": note})
+        answer = self.paperclip.call("POST", f"/api/agents/{reviewer}/wakeup", {
+            "source": "assignment", "triggerDetail": "system", "reason": "execution_review_requested",
+            "payload": {"issueId": issue["id"], "mutation": "update"}}) or {}
+        if answer.get("status") == "skipped":
+            raise Failure(f"Paperclip skipped waking {name}: {line(answer.get('message') or answer.get('reason'), 200)}")
+        return note
 
     async def clear_holds(self):
         """Clear each hold that's safe to (see the top), and keep what was
@@ -1249,6 +1343,9 @@ class Bridge:
             try:
                 verdict, why, facts = await asyncio.to_thread(self.judge_hold, issue, pending, dict(memory))
                 if verdict == "clear":
+                    if facts.get("reviewer"):
+                        clears = self.state["review_clears"]
+                        clears[facts["run"]["id"]] = clears.get(facts["run"]["id"], 0) + 1
                     await asyncio.to_thread(self.resolve_hold, issue, facts)
             except Failure as err:
                 if verdict != "clear":
@@ -1270,8 +1367,13 @@ class Bridge:
                     self.status["cleared"] = ([{"issue": issue.get("identifier"), "run": facts["run"]["id"],
                                                 "seconds": round(facts["seconds"], 1), "at": at}]
                                               + self.status["cleared"])[:20]
-                    log.info("cleared Paperclip's hold on %s: its run %s did nothing", issue.get("identifier"),
-                             facts["run"]["id"])
+                    if facts.get("reviewer"):
+                        log.info("cleared Paperclip's hold on %s's review and woke %s: its run %s was stopped as it "
+                                 "handed the issue on", issue.get("identifier"),
+                                 self.agents.get(facts["reviewer"]) or facts["reviewer"], facts["run"]["id"])
+                    else:
+                        log.info("cleared Paperclip's hold on %s: its run %s did nothing", issue.get("identifier"),
+                                 facts["run"]["id"])
             if verdict == "needs":
                 until = when(memory["seen"]) + self.hold_grace
                 if now() < until:
@@ -1280,6 +1382,9 @@ class Bridge:
             verdicts[issue["id"]] = {"verdict": verdict, "why": why, "action": key}
         for key in [k for k in holds if k not in live]:
             del holds[key]
+        named = {issue["executionBlocker"].get("runId") for issue, _ in self.held}
+        for run_id in [r for r in self.state["review_clears"] if r not in named]:
+            del self.state["review_clears"][run_id]
         self.verdicts = verdicts
         # Look again when a hold's grace is up, as for a review's wake.
         self.due = min([d for d in [self.due, *due] if d is not None], default=None)
