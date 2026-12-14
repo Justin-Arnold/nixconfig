@@ -521,7 +521,7 @@ class FakeTelegramApi:
             raise bb.Failure(f"{method}: Bad Request: PHOTO_INVALID_DIMENSIONS")
         if method == "sendMediaGroup":
             return [self.message(params) for _ in params["media"]]
-        if method in ("sendMessage", "sendPhoto", "sendDocument"):
+        if method in ("sendMessage", "sendPhoto", "sendVideo", "sendDocument"):
             return self.message(params)
         return True
 
@@ -932,6 +932,7 @@ async def album_tests(tmp):
     pc.issues[issue]["workProducts"] = [
         shot(pc, 2, "Home at 1440 px", run), shot(pc, 1, "Home at 390 px", run), shot(pc, 3, "From another run", other),
         shot(pc, 4, "Notes", run, kind="application/pdf"), shot(pc, 5, "Logo", run, kind="image/svg+xml"),
+        shot(pc, 9, "Home's motion at 1440 px", run, kind="video/mp4"),
         {"type": "pull_request", "url": "https://github.com/x/y/pull/4", "createdByRunId": run}]
     card = pc.ask(1, issue, "ask_user_questions", question("Which direction?"), sourceRunId=run)
     plain = pc.ask(2, issue, "request_confirmation", {"version": 1, "prompt": "Go on?"}, sourceRunId=uid(3082))
@@ -940,12 +941,12 @@ async def album_tests(tmp):
     bridge.channels = [tg]
     await bridge.pass_once()
     check("a card whose run attached images gets them just before it, as one album, oldest first",
-          tg.order == [("album", 2), ("send", bb.token_of(f"i:{card}")), ("send", bb.token_of(f"i:{plain}"))]
-          and [i["data"] for i in tg.albums[0]] == [b"image 1", b"image 2"])
+          tg.order == [("album", 3), ("send", bb.token_of(f"i:{card}")), ("send", bb.token_of(f"i:{plain}"))]
+          and [i["data"] for i in tg.albums[0]] == [b"image 1", b"image 2", b"image 9"])
     check("  ...captioned with the issue and each image's title",
-          [i["caption"] for i in tg.albums[0]] == ["LAB-80 · Home at 390 px", "Home at 1440 px"])
-    check("  ...leaving out another run's, and what Telegram can't show as a photo",
-          all(i["type"] == "image/png" for i in tg.albums[0]))
+          [i["caption"] for i in tg.albums[0]] == ["LAB-80 · Home at 390 px", "Home at 1440 px", "Home's motion at 1440 px"])
+    check("  ...leaving out another run's, and what Telegram can't show, but keeping a film",
+          [i["type"] for i in tg.albums[0]] == ["image/png", "image/png", "video/mp4"])
     await bridge.pass_once()
     check("the album goes once", len(tg.albums) == 1)
     check("every call for the album is in ROUTES", all(bb.allowed(m, p) for m, p, _ in pc.calls)
@@ -993,6 +994,15 @@ async def album_tests(tmp):
     await telegram.send_album(images[:1])
     method, params, files = api.uploads[-1]
     check("one image goes as a photo", method == "sendPhoto" and set(files) == {"photo"} and params["caption"] == "LAB-80 · Home")
+    film = {"name": "home 1440.mp4", "type": "video/mp4", "data": b"f", "caption": "Motion"}
+    await telegram.send_album(images + [film])
+    method, params, files = api.uploads[-1]
+    check("a film goes in the album as a video", method == "sendMediaGroup"
+          and [m["type"] for m in params["media"]] == ["photo", "photo", "video"]
+          and files["image2"] == ("home_1440.mp4", b"f", "video/mp4"))
+    await telegram.send_album([film])
+    method, params, files = api.uploads[-1]
+    check("one film goes as a video", method == "sendVideo" and set(files) == {"video"})
     api.refuse_photos = True
     await telegram.send_album(images)
     check("images Telegram won't take as photos go as files",

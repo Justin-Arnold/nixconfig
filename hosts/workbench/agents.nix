@@ -48,9 +48,9 @@ let
     exec ${lib.getExe pkgs.gh} "$@"
   '';
 
-  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview agyPaperclip pageShots playwrightPython pruneWorktrees;
+  inherit (import ./scripts.nix { inherit pkgs; }) agentWorktree agentReview agyPaperclip pageShots siteCheck pageFilm playwrightPython pruneWorktrees;
   # For the agents that build or review UI, to look at what they made.
-  browser = [ pageShots playwrightPython ];
+  browser = [ pageShots siteCheck pageFilm playwrightPython ];
   skills = import ./skills.nix { inherit pkgs; };
   # One UI skill per agent, so a run can't mix two. Each has the one it did
   # best with in the Phyle site bake-off: Claude Code came first with

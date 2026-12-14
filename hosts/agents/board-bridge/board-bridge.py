@@ -160,9 +160,11 @@ DESIGNER = "Designer"
 COORDINATOR = "Coordinator"
 # A pull request in one of these has nothing left to land.
 LANDED = {"merged", "closed", "failed", "archived"}
-# Images for a card: what Telegram shows as photos, at most ten an album,
-# 10 MB each and 40 MB in all.
+# Images for a card: what Telegram shows as photos, and the short mp4 films
+# page-film makes of a page's motion, at most ten an album, 10 MB each and
+# 40 MB in all.
 PHOTO_TYPES = {"image/png", "image/jpeg", "image/webp"}
+MEDIA_TYPES = PHOTO_TYPES | {"video/mp4"}
 ALBUM = 10
 MAX_IMAGE = 10_000_000
 ALBUM_BYTES = 40_000_000
@@ -721,7 +723,7 @@ def images_of(issue, interaction, comments=()):
     for product in (issue or {}).get("workProducts") or []:
         meta = product.get("metadata") or {}
         if (run and product.get("type") == "artifact" and product.get("createdByRunId") == run
-                and meta.get("contentType") in PHOTO_TYPES and re.fullmatch(ID, str(meta.get("attachmentId")))):
+                and meta.get("contentType") in MEDIA_TYPES and re.fullmatch(ID, str(meta.get("attachmentId")))):
             found.append({"id": meta["attachmentId"], "type": meta["contentType"], "size": meta.get("byteSize"),
                           "name": meta.get("originalFilename"), "created": product.get("createdAt") or "",
                           "title": line(product.get("title") or meta.get("originalFilename") or "", 200)})
@@ -1355,7 +1357,7 @@ class Bridge:
             if (image.get("size") or 0) > MAX_IMAGE:
                 continue
             data, kind = self.paperclip.fetch(f"/api/attachments/{image['id']}/content", MAX_IMAGE)
-            if kind not in PHOTO_TYPES or total + len(data) > ALBUM_BYTES:
+            if kind not in MEDIA_TYPES or total + len(data) > ALBUM_BYTES:
                 continue
             total += len(data)
             out.append({"name": image.get("name"), "type": kind, "data": data, "caption": image.get("title") or ""})
@@ -1645,17 +1647,23 @@ class Telegram:
 
     async def send_album(self, images):
         """Images as one album, or one photo, without a buzz: the card after
-        them buzzes. Telegram refuses some as photos, like a full-page
-        screenshot too tall for one, so then they go as files."""
+        them buzzes. Films go in the same album as videos. Telegram refuses
+        some as photos, like a full-page screenshot too tall for one, so
+        then they all go as files."""
+        def shown(image, kind):
+            return "video" if kind == "photo" and image["type"] == "video/mp4" else kind
+
         for kind in ("photo", "document"):
             try:
                 if len(images) == 1:
                     image = images[0]
-                    message = await self.call("sendPhoto" if kind == "photo" else "sendDocument", {
+                    each = shown(image, kind)
+                    method = {"photo": "sendPhoto", "video": "sendVideo", "document": "sendDocument"}[each]
+                    message = await self.call(method, {
                         "chat_id": self.user, "caption": trim(image["caption"], 1000), "disable_notification": True},
-                        timeout=120, files={kind: (upload_name(image, 0), image["data"], image["type"])})
+                        timeout=120, files={each: (upload_name(image, 0), image["data"], image["type"])})
                     return [[message["chat"]["id"], message["message_id"]]]
-                media = [{"type": kind, "media": f"attach://image{n}", "caption": trim(image["caption"], 1000)}
+                media = [{"type": shown(image, kind), "media": f"attach://image{n}", "caption": trim(image["caption"], 1000)}
                          for n, image in enumerate(images)]
                 messages = await self.call("sendMediaGroup", {
                     "chat_id": self.user, "media": media, "disable_notification": True}, timeout=120,

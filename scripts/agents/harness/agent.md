@@ -53,6 +53,16 @@ On a `ui` issue (`"class": "ui"` in its `kvLabels`):
   `brief` document or the repo names. Leave out what isn't there, or ask.
 - Look at what you build, at a phone's width and a desktop's, and fix what
   you see before anyone else has to.
+- Before you set `done`, run `site-check <built folder or url>`. It fails
+  on what a visitor hits and eyes miss: sideways scrolling on a phone,
+  contrast, broken links, copy buttons, dashes in commands, console errors,
+  hidden text, endless motion. Fix all of it. If a failure comes from a
+  framework you can't change, rerun with `--ignore <rule>` and say why in
+  your comment.
+- Film it with `page-film <url> <dir>`, then open the contact sheets and
+  read the summary: an entrance on each view, nothing that loops forever
+  without a way to pause it, no layout properties animating, no layout
+  shift. Attach the 1440 px film with your shots.
 
 ## Planning a look
 
@@ -63,12 +73,13 @@ from pictures before there's a plan:
    main page of each, not the whole site. Make them really differ in
    layout, type and color, not three takes on one look. Give each a line
    on the idea it's built on and how it moves.
-2. Shoot each one at 390 and 1440 px with `page-shots <url> <dir>`;
-   Playwright's Chromium is on your PATH. Look at the shots yourself, and
+2. Shoot each one at 390 and 1440 px with `page-shots <url> <dir>`, and
+   film it with `page-film <url> <dir> 1440`; Playwright's Chromium is on
+   your PATH. Look at the shots and the film's contact sheets yourself, and
    fix anything broken before he sees it.
-3. Attach the 390 and 1440 px shots of each to the issue with the
-   `paperclip` skill's `scripts/paperclip-upload-artifact.sh`, in the same
-   run that asks the card, so they reach his phone with it.
+3. Attach the 390 and 1440 px shots and the 1440 px film of each to the
+   issue with the `paperclip` skill's `scripts/paperclip-upload-artifact.sh`,
+   in the same run that asks the card, so they reach his phone with it.
 4. Ask him to pick one with one card, as in "Asking Justin" below: a
    direction per option, the one you'd pick first, and a line on each
    saying what it's like and what it gives up. Leave the issue

@@ -84,4 +84,6 @@ lib.genAttrs systems (system:
   // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
     # What the agents run, which only ever runs on Linux.
     agents-packages = import ../hosts/agents/packages-check.nix { inherit pkgs; };
+    # The agents' browser tools on workbench, in Chromium.
+    browser-tools = import ../hosts/workbench/tests/browser-tools-check.nix { inherit pkgs; };
   })
