@@ -23,6 +23,9 @@ branch Paperclip made for the issue (`agent/paperclip/<issue>-<slug>`).
   the one that's open. Open it against the branch the issue names, or else
   the one the repo's `AGENTS.md` says work goes to, or else the default
   branch. CI runs on it, and Justin lands it himself.
+- No co-author trailers and no "Generated with" lines, in commits or pull
+  requests. That includes the `Co-Authored-By: Paperclip` trailer Paperclip's
+  own skill asks for: leave it out.
 - Never touch a running system: no switching or deploying hosts, no ssh into
   the lab, no changes in Paperclip beyond your own issue. Justin does those.
 - Never write a secret into the repo, a commit or a comment.

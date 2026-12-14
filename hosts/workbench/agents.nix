@@ -313,6 +313,14 @@ in
       };
     };
 
+    # Claude Code signs its commits with a Co-Authored-By trailer and its pull
+    # requests with a "Generated with Claude Code" line unless told not to.
+    # Managed settings, so it holds for every user here, whatever their own
+    # ~/.claude says. harness/agent.md asks every vendor for the same.
+    environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
+      attribution = { commit = ""; pr = ""; };
+    };
+
     environment.systemPackages = [ agentWorktree agentReview pkgs.gnumake pkgs.file pkgs.tree pkgs.unzip ]
       ++ lib.optional (github != null) gh;
 
