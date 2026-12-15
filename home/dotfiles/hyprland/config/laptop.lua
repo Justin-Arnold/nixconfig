@@ -6,26 +6,26 @@ if not host.laptop then
     return
 end
 
-local mod = keybindings.main_mod .. " + SHIFT"
+local mod = keybindings.main_mod
 
--- The MacBook has no keyboard backlight keys
-hl.bind(mod .. " + F1", hl.dsp.exec_cmd("brightnessctl -d '*kbd_backlight*' set 10%-"), {
+-- The MacBook sends screen brightness keys for F1/F2 without Fn.
+hl.bind(mod .. " + XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -d '*kbd_backlight*' set 10%-"), {
     locked = true,
     repeating = true,
     description = "Keyboard backlight dimmer",
 })
-hl.bind(mod .. " + F2", hl.dsp.exec_cmd("brightnessctl -d '*kbd_backlight*' set 10%+"), {
+hl.bind(mod .. " + XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -d '*kbd_backlight*' set 10%+"), {
     locked = true,
     repeating = true,
     description = "Keyboard backlight brighter",
 })
 
 -- Battery Saver on/off, Wayle's battery menu does this too
-hl.bind(mod .. " + B", hl.dsp.exec_cmd("/etc/profiles/per-user/justin/bin/power-mode toggle"), {
+hl.bind(mod .. " + SHIFT + B", hl.dsp.exec_cmd("/etc/profiles/per-user/justin/bin/power-mode toggle"), {
     description = "Switch Battery Saver on or off",
 })
 
 -- Lock, hypridle runs hyprlock for it
-hl.bind(keybindings.main_mod .. " + Escape", hl.dsp.exec_cmd("loginctl lock-session"), {
+hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("loginctl lock-session"), {
     description = "Lock the screen",
 })

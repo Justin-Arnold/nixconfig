@@ -213,9 +213,13 @@ check("sending a window to another workspace group is on Super + Shift",
       and not ctrl:find("Send window"), shift)
 
 check("laptop binds are " .. (host.laptop and "there" or "only on laptops"),
-      (seen["shift+super+B"] and seen["shift+super+F1"] and seen["shift+super+F2"]
-       and seen["super+Escape"] or false) == host.laptop)
-check("volume and brightness keys are bound", seen["+XF86AudioRaiseVolume"] and seen["+XF86MonBrightnessUp"])
+      (seen["shift+super+B"] and seen["super+Escape"] or false) == host.laptop)
+for _, key in ipairs({ "Down", "Up" }) do
+    check("Super + Brightness " .. key .. " controls the keyboard light only on laptops",
+          (seen["super+XF86MonBrightness" .. key] or false) == host.laptop)
+end
+check("plain brightness keys still control the screen", seen["+XF86MonBrightnessDown"] and seen["+XF86MonBrightnessUp"])
+check("volume keys are bound", seen["+XF86AudioRaiseVolume"] and seen["+XF86AudioLowerVolume"])
 
 local none = hotkeys.hint_text({ super = true, ctrl = true, shift = true, alt = true })
 check("a set of modifiers with no binds says so", none == "No hotkeys build on Super + Ctrl + Shift + Alt", none)

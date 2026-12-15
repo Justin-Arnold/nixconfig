@@ -47,7 +47,11 @@ for mod, codes in pairs(MOD_KEYCODES) do
     end
 end
 
-local KEY_LABELS = { slash = "/", grave = "`", Return = "Enter", Escape = "Esc" }
+local KEY_LABELS = {
+    slash = "/", grave = "`", Return = "Enter", Escape = "Esc",
+    XF86MonBrightnessDown = "Brightness Down",
+    XF86MonBrightnessUp = "Brightness Up",
+}
 
 local trigger = MOD_NAMES[keybindings.main_mod:upper()] or "super"
 
