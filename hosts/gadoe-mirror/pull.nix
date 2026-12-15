@@ -34,6 +34,9 @@ let
     };
   };
   instancesJson = pkgs.writeText "gadoe-mirror-instances.json" (builtins.toJSON instances);
+  # Pull order within each phase (Nix sorts attribute names): Satchel's 4.6 GB database before
+  # Cureum's 17 GB one, so the smaller copy is ready first.
+  order = [ "satchel-gaprd" "cureum-inspireprd" ];
 
   pull = pkgs.writeShellApplication {
     name = "gadoe-mirror-pull";
@@ -126,7 +129,10 @@ in
     description = "Copy GaDOE's CGLT instances into ${facts.mirrorRoot}";
     requires = [ "gadoe-mirror-vpn.service" ];
     after = [ "gadoe-mirror-vpn.service" ];
+    # A switch must not cut short a pull of several hours.
+    restartIfChanged = false;
     environment = {
+      MIRROR_TAGS = lib.concatStringsSep " " order;
       MIRROR_ROOT = facts.mirrorRoot;
       MIRROR_INSTANCES = "${instancesJson}";
       MIRROR_SERVERS = secrets.servers.path;
