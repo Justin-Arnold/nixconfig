@@ -51,8 +51,8 @@ let
   ];
 
   # Connections the host itself opens (deploy jobs included): loopback,
-  # replies, the gateway and the Beszel hub, and nothing else in the private
-  # ranges. Docker reaches containers on 172.16.0.0/12, which isn't blocked.
+  # replies, the gateway, the Beszel hub and SSH to gadoe-mirror, and nothing
+  # else in the private ranges. Docker reaches containers on 172.16.0.0/12, which isn't blocked.
   hostEgressRules =
     [
       "iptables -w -D OUTPUT -j preview-egress 2>/dev/null || true"
@@ -61,6 +61,7 @@ let
       "iptables -w -A preview-egress -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
       "iptables -w -A preview-egress -d ${facts.gateway} -j RETURN"
       "iptables -w -A preview-egress -d ${facts.beszelHub} -p tcp --dport 443 -j RETURN"
+      "iptables -w -A preview-egress -d ${facts.gadoeMirror} -p tcp --dport 22 -j RETURN"
     ]
     ++ lib.concatMap (refuse "iptables" "preview-egress" "preview-egress" "icmp-admin-prohibited") facts.blockedV4
     ++ [
@@ -78,7 +79,8 @@ let
   # these hold whichever of Docker and the firewall starts first. Nothing from
   # outside may open a connection to a container (Traefik on the host is the
   # way in, so a `ports:` in a compose file opens nothing), and containers may
-  # reach the gateway (DNS) and the Internet but not the lab.
+  # reach the gateway (DNS), SSH on gadoe-mirror (snapshot.sh's tools
+  # container) and the Internet, but not the rest of the lab.
   dockerUserRules =
     [
       "iptables -w -N DOCKER-USER 2>/dev/null || true"
@@ -86,6 +88,7 @@ let
       "iptables -w -A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
       "iptables -w -A DOCKER-USER ! -s ${facts.containerRange} -m conntrack --ctstate NEW -j DROP"
       "iptables -w -A DOCKER-USER -d ${facts.gateway} -j RETURN"
+      "iptables -w -A DOCKER-USER -d ${facts.gadoeMirror} -p tcp --dport 22 -j RETURN"
     ]
     ++ lib.concatMap (refuse "iptables" "DOCKER-USER" "preview-egress(container)" "icmp-admin-prohibited") facts.blockedV4
     ++ [ "iptables -w -A DOCKER-USER -j RETURN" ];

@@ -98,6 +98,7 @@
         desktop = "x86_64-linux";
         dockhand = "x86_64-linux";
         forge = "x86_64-linux";
+        gadoe-mirror = "x86_64-linux";
         github-runner = "x86_64-linux";
         inference = "x86_64-linux";
         jellyfin = "x86_64-linux";

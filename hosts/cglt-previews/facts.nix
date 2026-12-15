@@ -16,6 +16,10 @@
   # The dashboard VM, where beszel.servicestack.xyz resolves in the LAN. The
   # host's Beszel agent reports there; nothing else on the host needs the LAN.
   beszelHub = "10.0.0.151";
+  # gadoe-mirror, which holds copies of the instances on GaDOE's own servers
+  # (hosts/gadoe-mirror). snapshot.sh reads them over SSH, from the host and
+  # from its tools container, so both may open tcp/22 to it.
+  gadoeMirror = "10.0.0.158";
   # Where SSH may come from: the LAN and the road-warrior VPN.
   adminSources = [ "10.0.0.0/24" "10.10.10.0/24" ];
   # Destinations neither the host nor a container may open connections to,
