@@ -57,5 +57,15 @@ in
   home-manager.users.${config.systemProfile.username} = { ... }: {
     # Needs the operator age key copied to ~/.config/sops/age/keys.txt
     imports = [ ../../home/roles/provisioning-runner.nix ];
+
+    # Bibata ships a native 56 px cursor for the panel's 2x scale.
+    home.pointerCursor = {
+      enable = true;
+      package = pkgs.bibata-cursors;
+      name = "Bibata-Modern-Classic";
+      size = 28;
+      gtk.enable = true;
+      x11.enable = true;
+    };
   };
 }
