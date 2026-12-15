@@ -97,6 +97,10 @@ in
     port = ${config.sops.placeholder."vpn/port"}
     username = ${config.sops.placeholder."vpn/username"}
     password = ${config.sops.placeholder."vpn/password"}
+    # The gateway's certificate is a public CA's (GoDaddy, *.doe.k12.ga.us on 2026-12-15), so
+    # it's checked against the system's CAs; trusted-cert stays a placeholder of zeros unless
+    # GaDOE moves to one only a pin can trust.
+    ca-file = /etc/ssl/certs/ca-certificates.crt
     trusted-cert = ${config.sops.placeholder."vpn/trusted-cert"}
     set-routes = 0
     set-dns = 0
