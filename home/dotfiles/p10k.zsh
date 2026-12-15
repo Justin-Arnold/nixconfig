@@ -290,6 +290,23 @@
   # and POWERLEVEL9K_DIR_CLASSES below.
   typeset -g POWERLEVEL9K_DIR_SHOW_WRITABLE=v3
 
+  # Powerlevel10k saves the real width in _p9k__clm while it sets COLUMNS
+  # to 1024. Check it at prompt expansion time so resizing works while typing.
+  typeset -gi my_compact_columns=100
+  function my_dir_formatter() {
+    emulate -L zsh
+    local -i cols=${_p9k__clm:-$COLUMNS}
+    # Show just the current folder in narrow panes. Use zsh's %N<…< to
+    # limit the width even when Powerlevel10k keeps nested Git roots intact.
+    if (( cols < my_compact_columns )); then
+      typeset -g my_dir_format="%B%F{$POWERLEVEL9K_DIR_ANCHOR_FOREGROUND}%$(( cols / 5 ))<…<%1~%<<%b"
+    else
+      typeset -g my_dir_format="%$(( cols * 2 / 5 ))<…<$P9K_CONTENT%<<"
+    fi
+  }
+  functions -M my_dir_formatter
+  typeset -g POWERLEVEL9K_DIR_CONTENT_EXPANSION='${$((my_dir_formatter()))+${my_dir_format}}'
+
   # The default icon shown next to non-writable and non-existent directories when
   # POWERLEVEL9K_DIR_SHOW_WRITABLE is set to v3.
   # typeset -g POWERLEVEL9K_LOCK_ICON='⭐'
@@ -367,10 +384,13 @@
   function my_git_formatter() {
     emulate -L zsh
 
+    local -i cols=${_p9k__clm:-$COLUMNS}
+    local -i compact=$(( cols < my_compact_columns ))
+    local -i limit=$(( cols / 3 ))
     if [[ -n $P9K_CONTENT ]]; then
       # If P9K_CONTENT is not empty, use it. It's either "loading" or from vcs_info (not from
       # gitstatus plugin). VCS_STATUS_* parameters are not available in this case.
-      typeset -g my_git_format=$P9K_CONTENT
+      typeset -g my_git_format="%${limit}<…<$P9K_CONTENT%<<"
       return
     fi
 
@@ -392,12 +412,10 @@
 
     local res
 
-    if [[ -n $VCS_STATUS_LOCAL_BRANCH ]]; then
+    # A worktree directory often already shows the branch name.
+    if [[ -n $VCS_STATUS_LOCAL_BRANCH &&
+          ( $compact == 0 || $VCS_STATUS_LOCAL_BRANCH != "${PWD:t}" ) ]]; then
       local branch=${(V)VCS_STATUS_LOCAL_BRANCH}
-      # If local branch name is at most 32 characters long, show it in full.
-      # Otherwise show the first 12 … the last 12.
-      # Tip: To always show local branch name in full without truncation, delete the next line.
-      (( $#branch > 32 )) && branch[13,-13]="…"  # <-- this line
       res+="${clean}${(g::)POWERLEVEL9K_VCS_BRANCH_ICON}${branch//\%/%%}"
     fi
 
@@ -407,10 +425,6 @@
           && -z $VCS_STATUS_LOCAL_BRANCH  # <-- this line
         ]]; then
       local tag=${(V)VCS_STATUS_TAG}
-      # If tag name is at most 32 characters long, show it in full.
-      # Otherwise show the first 12 … the last 12.
-      # Tip: To always show tag name in full without truncation, delete the next line.
-      (( $#tag > 32 )) && tag[13,-13]="…"  # <-- this line
       res+="${meta}#${clean}${tag//\%/%%}"
     fi
 
@@ -419,8 +433,8 @@
     [[ -z $VCS_STATUS_LOCAL_BRANCH && -z $VCS_STATUS_TAG ]] &&  # <-- this line
       res+="${meta}@${clean}${VCS_STATUS_COMMIT[1,8]}"
 
-    # Show tracking branch name if it differs from local branch.
-    if [[ -n ${VCS_STATUS_REMOTE_BRANCH:#$VCS_STATUS_LOCAL_BRANCH} ]]; then
+    # Show a different tracking branch when there's room.
+    if (( ! compact )) && [[ -n ${VCS_STATUS_REMOTE_BRANCH:#$VCS_STATUS_LOCAL_BRANCH} ]]; then
       res+="${meta}:${clean}${(V)VCS_STATUS_REMOTE_BRANCH//\%/%%}"
     fi
 
@@ -466,7 +480,8 @@
     # in this case.
     (( VCS_STATUS_HAS_UNSTAGED == -1 )) && res+=" ${modified}─"
 
-    typeset -g my_git_format=$res
+    # Truncate from the left to keep the change counts visible.
+    typeset -g my_git_format="%${limit}<…<${res# }%<<"
   }
   functions -M my_git_formatter 2>/dev/null
 

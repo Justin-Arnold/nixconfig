@@ -35,6 +35,12 @@ lib.genAttrs systems (system:
     doppler-secrets = import ../modules/roles/doppler-secrets/check.nix { inherit pkgs lib; };
     sqlite-backup = import ../modules/roles/sqlite-backup/check.nix { inherit pkgs lib; };
     scene = import ../modules/roles/scene/check.nix { inherit pkgs; };
+    wayle-meetings = pkgs.runCommand "wayle-meetings-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+      cp ${../home/apps/rencal/meetings.py} meetings.py
+      cp ${../home/apps/rencal/test_meetings.py} test_meetings.py
+      python3 -B -m unittest -v test_meetings
+      touch "$out"
+    '';
     hyprland-hotkeys = import ../home/apps/hyprland-hotkeys/check.nix {
       inherit pkgs;
       data = hyprlandData "desktop";

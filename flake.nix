@@ -46,6 +46,17 @@
     };
 
     # Apps for the desktops and Macs.
+    # renCal copies providers from this input into its package. 0.14.13 fixes
+    # unwanted guest invitations when moving events between calendars.
+    caldir = {
+      url = "github:t4t5/caldir/v0.14.13";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    rencal = {
+      url = "github:t4t5/rencal/v0.10.1";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.caldir.follows = "caldir";
+    };
     zen-browser.url = "github:0xc000022070/zen-browser-flake";
     _1password-shell-plugins.url = "github:1Password/shell-plugins";
     codex-desktop-linux.url = "github:ilysenko/codex-desktop-linux";

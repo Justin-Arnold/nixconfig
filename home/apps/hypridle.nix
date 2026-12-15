@@ -1,5 +1,5 @@
 # Dim, lock and suspend when the laptop's left alone
-{ lib, osConfig, pkgs, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 let
   # Exits 0 when on battery
   onBattery = pkgs.writeShellScript "on-battery" ''
@@ -23,7 +23,8 @@ in
         general = {
           lock_cmd = "pidof hyprlock || hyprlock";
           before_sleep_cmd = "loginctl lock-session";
-          after_sleep_cmd = dpms "on";
+          after_sleep_cmd = dpms "on" + lib.optionalString (config.systemd.user.services ? wayle-meetings)
+            "; ${pkgs.systemd}/bin/systemctl --user start --no-block wayle-meetings.service";
         };
 
         listener = [

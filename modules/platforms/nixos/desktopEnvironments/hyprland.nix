@@ -34,6 +34,7 @@ in {
         ../../../../home/apps/hyprland.nix
         ../../../../home/apps/hyprpaper.nix
         ../../../../home/apps/wayle.nix
+        ../../../../home/apps/rencal
       ];
     };
   };

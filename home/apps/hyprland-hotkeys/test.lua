@@ -204,6 +204,8 @@ for key, group in ipairs(displays.groups) do
     table.insert(group_names, group.name)
 end
 local shift = hotkeys.hint_text({ super = true, shift = true })
+check("meeting privacy is on Super + Shift + P",
+      seen["shift+super+P"] and has_line(shift, "P  →  Toggle meeting privacy"), shift)
 check("sending a window to another workspace group is on Super + Shift",
       has_line(shift, table.concat(group_keys, " ") .. "  →  Send window to workspace group ("
                .. table.concat(group_names, "/") .. ")")

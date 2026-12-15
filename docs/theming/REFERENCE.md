@@ -95,6 +95,6 @@ win over the one set here.
 | App | Where it saves | What happens |
 |---|---|---|
 | Vicinae | `~/.config/vicinae/settings.json` | The theme set here is loaded through `VICINAE_OVERRIDES` and wins over it on the next start. A theme picked in Vicinae lasts until then. |
-| Wayle | `~/.config/wayle/runtime.toml` | It wins over the config, per setting. A config change clears its overrides of the colors, the theme provider and the fonts; until then a theme picked in Wayle's settings stays. `wayle config reset styling.palette.<role>` clears one sooner; a whole table can't be reset. |
+| Wayle | `~/.config/wayle/runtime.toml` | Runtime settings take precedence until the next config change, which resets overrides for settings declared in Home Manager. Use `wayle config reset styling.palette.<role>` to reset one color sooner. The bar uses the accent for the active workspace and next call, with warning and error colors for low and critical battery. |
 | VS Code | nowhere | settings.json is read-only. |
 | Neovim, Alacritty, Hyprland, hyprshell, lazygit | nowhere | |

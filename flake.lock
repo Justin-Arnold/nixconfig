@@ -36,6 +36,27 @@
         "type": "github"
       }
     },
+    "caldir": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796746376,
+        "narHash": "sha256-gG22X3NYM04Mlb/OtUhfBV/0tcvqo1QV94PO324Pfbw=",
+        "owner": "t4t5",
+        "repo": "caldir",
+        "rev": "dd7e13663f1d0b8cd967836a3c12ab296e35bad7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "t4t5",
+        "ref": "v0.14.13",
+        "repo": "caldir",
+        "type": "github"
+      }
+    },
     "claude-desktop": {
       "inputs": {
         "flake-parts": "flake-parts",
@@ -856,9 +877,34 @@
         "type": "github"
       }
     },
+    "rencal": {
+      "inputs": {
+        "caldir": [
+          "caldir"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796206560,
+        "narHash": "sha256-71BrmV/E56aGDWf/5sVHQkOjaWnqQCxCYbXEXlom0VA=",
+        "owner": "t4t5",
+        "repo": "rencal",
+        "rev": "db0bc10f64887802d64e570e53b856dc4acc2672",
+        "type": "github"
+      },
+      "original": {
+        "owner": "t4t5",
+        "ref": "v0.10.1",
+        "repo": "rencal",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "_1password-shell-plugins": "_1password-shell-plugins",
+        "caldir": "caldir",
         "claude-desktop": "claude-desktop",
         "codex-cli-nix": "codex-cli-nix",
         "codex-desktop-linux": "codex-desktop-linux",
@@ -874,6 +920,7 @@
         "nixpkgs": "nixpkgs_6",
         "p99": "p99",
         "phyle": "phyle",
+        "rencal": "rencal",
         "sops-nix": "sops-nix",
         "terranix": "terranix",
         "zen-browser": "zen-browser"

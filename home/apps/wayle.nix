@@ -17,22 +17,28 @@ let
       primary = palette.accent;
     };
 
-  # Laptops also get battery (its menu switches power profiles), brightness,
-  # network, bluetooth and the idle inhibitor
-  left = [ "dashboard" "hyprland-workspaces" ];
-  right =
-    lib.optionals osConfig.systemProfile.isLaptop
-      [ "idle-inhibit" "network" "bluetooth" "brightness" "battery" ]
-    ++ [ "volume" "systray" "notifications" ];
+  left = [ "dashboard" "hyprland-workspaces" ]
+    ++ map (module: "custom-${module.id}") (config.services.wayle.settings.modules.custom or [ ]);
+  # One network menu follows the active connection (including a docked laptop).
+  right = [
+    "systray"
+    { name = "status"; modules = [ "bluetooth" "network" "volume" ]; }
+  ] ++ lib.optional osConfig.systemProfile.isLaptop "battery"
+    ++ [ "clock" "notifications" ];
+
+  # Roles follow the selected theme. The dashboard uses the same accent for
+  # active switches. Keep the volume level and mute glyphs, without a number.
+  neutral = {
+    icon-color = "fg-default";
+    label-color = "fg-default";
+    button-bg-color = "bg-surface";
+  };
+  compact = neutral // { label-show = false; };
 
   # Settings declared here that Wayle's settings panel or CLI can override
-  # in runtime.toml. Wayle can't reset a whole table, so each color is
-  # listed.
-  overridable = [
-    "general.font-sans"
-    "general.font-mono"
-    "styling.theme-provider"
-  ] ++ map (role: "styling.palette.${role}") (lib.attrNames waylePalette);
+  # in runtime.toml. Wayle resets individual settings, including whole lists.
+  overridable = lib.collect builtins.isString (lib.mapAttrsRecursive
+    (path: _: lib.concatStringsSep "." path) config.services.wayle.settings);
 in
 {
   imports = [
@@ -103,6 +109,9 @@ in
 
       bar = {
         background-opacity = 0;
+        button-variant = "basic";
+        button-group-background = "bg-surface";
+        button-group-module-gap = 0;
         # Wayle uses the layout for a monitor's connector if there is one, else "*"
         layout =
           lib.optional (config.wayle.notchedOutput != null) {
@@ -114,12 +123,36 @@ in
             {
               monitor = "*";
               inherit left right;
-              center = [ "media" ];
+              center = [ ];
             }
           ];
       };
 
-      modules.hyprland-workspaces.app-icons-show = true;
+      modules.hyprland-workspaces = {
+        app-icons-show = true;
+        active-color = "accent";
+        container-bg-color = "bg-surface";
+      };
+      modules.dashboard.icon-color = "accent";
+      modules.systray.button-bg-color = "bg-surface";
+      modules.bluetooth = compact;
+      # Wayle uses wifi-offline-icon even when no interface is active.
+      modules.network = compact // lib.optionalAttrs (!osConfig.systemProfile.isLaptop) {
+        wifi-offline-icon = "cm-wired-disconnected-symbolic";
+      };
+      modules.volume = compact;
+      modules.notifications = neutral;
+      modules.clock = neutral // {
+        icon-show = false;
+        format = "%a · %b %d · %I:%M %p";
+      };
+      modules.battery = neutral // {
+        # Last matching threshold wins. Keep the percentage for both states.
+        thresholds = [
+          { below = 20; icon-color = "status-warning"; label-color = "status-warning"; }
+          { below = 5; icon-color = "status-error"; label-color = "status-error"; }
+        ];
+      };
 
       # Wayle's default, `loginctl terminate-session $XDG_SESSION_ID`, does
       # nothing here: Wayle runs as a user service, which has no
