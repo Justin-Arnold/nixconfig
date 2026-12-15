@@ -366,6 +366,58 @@ for _, group in ipairs(displays.groups) do
           last() == "focus " .. tostring(group.workspaces[2]), last())
 end
 
+-- renCal uses a single window. Check both a fresh map and a launch that
+-- reuses it while another monitor is focused.
+local calendar = require("hyprland.config.rencal")
+local function display(name, width, height, scale, workspace)
+    return {
+        name = name, width = width, height = height, scale = scale, transform = 0,
+        active_workspace = { id = workspace },
+        reserved = { top = 45, bottom = 0, left = 0, right = 0 },
+    }
+end
+local laptop = display("panel", 3456, 2160, 2, 1)
+local wide = display("wide", 3440, 1440, 1, 2)
+local side = display("side", 2560, 2880, 1.25, 3)
+local main = { initial_class = "rencal", initial_title = "renCal", workspace = laptop.active_workspace }
+local settings = { initial_class = "rencal", initial_title = "Settings" }
+local windows, actions = { settings }, {}
+hl.get_windows = function() return windows end
+hl.get_monitor_at_cursor = function() return side end
+hl.get_monitor = function(name) return name == side.name and side or nil end
+hl.dsp.window = setmetatable({}, { __index = function(_, name)
+    return function(opts) return { name = name, opts = opts } end
+end })
+hl.dsp.focus = hl.dsp.window.focus
+hl.dispatch = function(action)
+    assert(action.opts.window == main, "only the main calendar should be targeted")
+    actions[action.name] = action.opts
+end
+local function sized(x, y)
+    return actions.resize and actions.resize.x == x and actions.resize.y == y
+        and not actions.resize.relative and actions.center and actions.focus
+end
+
+active_monitor = laptop
+calendar.prepare(true)
+for _, fn in ipairs(handlers["window.open"]) do fn(settings) end
+check("Settings doesn't consume the clock launch", next(actions) == nil)
+for _, fn in ipairs(handlers["window.open"]) do fn(main) end
+check("clock targets the DualUp under the pointer", sized(1434, 1000)
+      and actions.float and actions.move.workspace == side.active_workspace)
+
+windows, actions, active_monitor = { settings, main }, {}, wide
+main.fullscreen = 2
+calendar.prepare(false)
+check("launcher restores a fullscreen calendar on the ultrawide", sized(1500, 1000)
+      and actions.fullscreen_state.internal == 0 and actions.move.workspace == wide.active_workspace)
+
+actions, active_monitor = {}, laptop
+main.floating, main.fullscreen = true, 0
+calendar.prepare(false)
+check("a floating relaunch on the laptop keeps its workspace and respects the bar",
+      sized(1210, 776) and not actions.move and not actions.float)
+
 if failures > 0 then
     print(failures .. " check(s) failed")
     os.exit(1)

@@ -1,6 +1,27 @@
 { config, inputs, lib, pkgs, ... }:
 let
-  rencal = import ./package.nix { inherit inputs pkgs; };
+  app = import ./package.nix { inherit inputs pkgs; };
+  # Tell Hyprland where the launch originated before renCal focuses its
+  # existing window. Leave command-line operations and URL arguments alone.
+  launcher = fromClock: pkgs.writeShellScript "rencal" ''
+    case "''${1-}" in
+      commands|do|plugin|skill) ;;
+      *)
+        if [[ -n "''${HYPRLAND_INSTANCE_SIGNATURE-}" ]]; then
+          ${pkgs.hyprland}/bin/hyprctl -q eval 'require("hyprland.config.rencal").prepare(${lib.boolToString fromClock})' || true
+        fi
+        ;;
+    esac
+    exec ${lib.getExe app} "$@"
+  '';
+  rencal = pkgs.symlinkJoin {
+    name = "rencal-${app.version}";
+    paths = [ app ];
+    postBuild = ''
+      ln -sfn ${launcher false} "$out/bin/rencal"
+    '';
+    meta.mainProgram = "rencal";
+  };
   reader = import ./reader.nix { inherit inputs pkgs; };
   meetings = pkgs.writeShellApplication {
     name = "wayle-meetings";
@@ -17,8 +38,8 @@ in
 
   services.wayle.settings.modules = {
     clock = {
-      left-click = lib.getExe rencal;
-      right-click = "dropdown:calendar";
+      left-click = "dropdown:calendar";
+      right-click = toString (launcher true);
     };
     custom = [
       {

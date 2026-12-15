@@ -41,6 +41,10 @@ lib.genAttrs systems (system:
       python3 -B -m unittest -v test_meetings
       touch "$out"
     '';
+    macbook-cpu-power = pkgs.runCommand "macbook-cpu-power-tests" { } ''
+      bash ${../hosts/macbook/cpu-power-test.sh} ${../hosts/macbook/cpu-power.sh}
+      touch "$out"
+    '';
     hyprland-hotkeys = import ../home/apps/hyprland-hotkeys/check.nix {
       inherit pkgs;
       data = hyprlandData "desktop";

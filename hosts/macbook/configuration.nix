@@ -9,6 +9,7 @@ in
   imports = [
     ./hardware-configuration.nix
     ./asahi.nix
+    ./cpu-power.nix
     ./experimental.nix
     ../../modules/common
     ../../modules/platforms/nixos

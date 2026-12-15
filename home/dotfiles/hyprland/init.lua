@@ -8,6 +8,7 @@ local keybindings = require("hyprland.data.keybindings")
 require("hyprland.config.hotkeys")
 
 require("hyprland.config.popout")
+require("hyprland.config.rencal")
 require("hyprland.config.scenes")
 require("hyprland.config.animation")
 require("hyprland.config.autostart")
