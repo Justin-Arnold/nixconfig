@@ -56,6 +56,10 @@ in
     # in the dashboard lasts only until then. Make it here instead.
     forceEncodingConfig = true;
     transcoding = {
+      # A full 4K transcode can fill the root disk. Pause ffmpeg when it
+      # gets ahead of the player and discard older HLS segments as it goes.
+      throttleTranscoding = true;
+      deleteSegments = true;
       enableHardwareEncoding = true;
       # Tone mapping without VPP is Jellyfin's OpenCL path.
       enableToneMapping = true;
@@ -76,6 +80,18 @@ in
   users.users.jellyfin.extraGroups = [ "render" "video" ];
 
   systemd.services.jellyfin = {
+    # The pinned NixOS module declares deleteSegments but leaves it out of
+    # encoding.xml. Set it after the module writes the file, even when its
+    # pre-start script exits early because the file already matches.
+    serviceConfig.ExecStartPre = lib.mkAfter [
+      (let
+        cfg = config.services.jellyfin;
+      in
+        "${lib.getExe pkgs.xmlstarlet} ed --inplace"
+        + " -d /EncodingOptions/EnableSegmentDeletion"
+        + " -s /EncodingOptions -t elem -n EnableSegmentDeletion -v ${lib.boolToString cfg.transcoding.deleteSegments}"
+        + " ${cfg.configDir}/encoding.xml")
+    ];
     environment = {
       LIBVA_DRIVER_NAME = "iHD";
       OCL_ICD_VENDORS = "${openclVendors}";
