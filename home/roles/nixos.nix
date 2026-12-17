@@ -113,8 +113,18 @@ in {
   };
 
   #######################
-  # Dark Theming
+  # Desktop Theming
   #######################
+  # At 2x on the MacBook, Bibata ships the matching 56 px cursor.
+  home.pointerCursor = {
+    enable = true;
+    package = pkgs.bibata-cursors;
+    name = "Bibata-Modern-Classic";
+    size = 28;
+    gtk.enable = true;
+    x11.enable = true;
+  };
+
   gtk = {
     enable = true;
     theme = {

@@ -1,6 +1,6 @@
 # 2021 16" MacBook Pro (M1 Max) running Asahi. macOS is still installed for
 # firmware updates. Install and rollback steps are in the vault's macbook note.
-{ config, lib, pkgs, ... }:
+{ config, ... }:
 let
   # The notch rows are blacked out unless the notch option is on
   panel = if config.macbook.experimental.notch then "3456x2234" else "3456x2160";
@@ -58,15 +58,5 @@ in
   home-manager.users.${config.systemProfile.username} = { ... }: {
     # Needs the operator age key copied to ~/.config/sops/age/keys.txt
     imports = [ ../../home/roles/provisioning-runner.nix ];
-
-    # Bibata ships a native 56 px cursor for the panel's 2x scale.
-    home.pointerCursor = {
-      enable = true;
-      package = pkgs.bibata-cursors;
-      name = "Bibata-Modern-Classic";
-      size = 28;
-      gtk.enable = true;
-      x11.enable = true;
-    };
   };
 }

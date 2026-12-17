@@ -243,7 +243,7 @@ def setup():
         sys.exit("Use each calendar number at most once. Nothing changed.")
     subprocess.run(["wayle-events", "personal", personal["slug"]], check=True)
     write(ORDER, [answers[n]["slug"] for n in order])
-    print("Reopen renCal to load the personal default. All connected calendars feed Wayle.")
+    print("Reopen renCal to load the personal default. Wayle follows renCal's Default group.")
 
 
 def toggle():

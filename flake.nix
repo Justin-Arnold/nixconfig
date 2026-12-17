@@ -46,6 +46,10 @@
     };
 
     # Apps for the desktops and Macs.
+    deskport = {
+      url = "github:keithxc/deskport/v2.9.5";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # renCal copies providers from this input into its package. 0.14.13 fixes
     # unwanted guest invitations when moving events between calendars.
     caldir = {
@@ -87,16 +91,28 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, ... }:
+  outputs =
+    inputs@{ self, nixpkgs, ... }:
     let
       inherit (nixpkgs) lib;
 
       # What the checks and provisioning apps build for. CI doesn't run on the
       # macbook, but I work from it, so its checks have to build there too.
-      systems = [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
+      systems = [
+        "aarch64-darwin"
+        "aarch64-linux"
+        "x86_64-linux"
+      ];
 
       inherit (import ./flake/builders.nix { inherit inputs systems; }) pkgsFor mkNixos mkDarwin;
-      provisioning = import ./flake/provisioning.nix { inherit inputs lib systems pkgsFor; };
+      provisioning = import ./flake/provisioning.nix {
+        inherit
+          inputs
+          lib
+          systems
+          pkgsFor
+          ;
+      };
     in
     {
       # Each is hosts/<name>/configuration.nix, built for that system.
@@ -131,7 +147,12 @@
 
       # Every check by name; each lives next to what it tests.
       checks = import ./flake/checks.nix {
-        inherit self lib systems pkgsFor;
+        inherit
+          self
+          lib
+          systems
+          pkgsFor
+          ;
         inherit (provisioning) infraManifest;
       };
     };

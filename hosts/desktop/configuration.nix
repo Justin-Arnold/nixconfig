@@ -1,14 +1,22 @@
-{ config, pkgs, self, home-manager, sops-nix, zen-browser, inputs, ... }:
+{
+  config,
+  pkgs,
+  self,
+  home-manager,
+  sops-nix,
+  zen-browser,
+  inputs,
+  ...
+}:
 
 {
-  imports =
-    [ 
-      ./hardware-configuration.nix
-      ../../modules/common
-      ../../modules/platforms/nixos
-      ../../modules/profiles/desktop.nix
-      ../../modules/roles/docker.nix
-    ];
+  imports = [
+    ./hardware-configuration.nix
+    ../../modules/common
+    ../../modules/platforms/nixos
+    ../../modules/profiles/desktop.nix
+    ../../modules/roles/docker.nix
+  ];
 
   ############################################################
   ## System Profile
@@ -44,9 +52,33 @@
       }
     ];
     workspaceGroups = [
-      { name = "center"; display = "center"; workspaces = [ 1 2 3 ]; }
-      { name = "left"; display = "left"; workspaces = [ 4 5 6 ]; }
-      { name = "right"; display = "right"; workspaces = [ 7 8 9 ]; }
+      {
+        name = "center";
+        display = "center";
+        workspaces = [
+          1
+          2
+          3
+        ];
+      }
+      {
+        name = "left";
+        display = "left";
+        workspaces = [
+          4
+          5
+          6
+        ];
+      }
+      {
+        name = "right";
+        display = "right";
+        workspaces = [
+          7
+          8
+          9
+        ];
+      }
     ];
   };
 
@@ -128,10 +160,34 @@
   ##############################################################
   home-manager.users.justin = { ... }: {
     home.packages = [ pkgs.qemu_kvm ];
-    imports = [ 
+    imports = [
       ../../home/roles/provisioning-runner.nix
+      ../../home/apps/skykeep
+      ../../home/apps/deskport
     ];
+    skykeep = {
+      enable = true;
+      background.enable = true;
+      bar.enable = true;
+      shortcut.enable = true;
+      vicinae.notes.enable = true;
+      vicinae.reminders.enable = true;
+    };
+    deskport = {
+      enable = true;
+      shortcut.enable = true;
+      # Center ultrawide at 1x. Fit to window takes precedence.
+      width = 3440;
+      height = 1440;
+      fps = 120;
+    };
     # Paperclip in the coding CLIs (home/apps/agent-clis.nix).
     agentClis.paperclip.enable = true;
+
+    programs.vscode.profiles.default.userSettings = {
+      # WebGL sometimes draws black blocks in place of terminal text here.
+      "terminal.integrated.gpuAcceleration" = "off";
+      "terminal.integrated.fontFamily" = "Hasklug Nerd Font Mono";
+    };
   };
 }

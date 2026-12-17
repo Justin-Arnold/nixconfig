@@ -53,6 +53,40 @@ let
         --no-quick-look >/dev/null || true
     '';
   };
+
+  # Movie Mode turns every monitor but the main one off, or back on. DPMS
+  # off keeps them plugged in as far as Hyprland knows, so their workspaces
+  # stay put. A dpms dispatch for a monitor Hyprland can't find turns off
+  # every monitor, the main one too, so this only sends names it just
+  # listed.
+  sideOutputs = map (d: d.output) (lib.drop 1 displays);
+  movieMode = pkgs.writeShellApplication {
+    name = "movie-mode";
+    runtimeInputs = [ pkgs.jq ];
+    text = ''
+      # "<connector> <on?>" for each side monitor that's plugged in.
+      # desc: matches the start of the description, the way Hyprland does.
+      sides="$(hyprctl monitors -j | jq -r --argjson outputs ${lib.escapeShellArg (builtins.toJSON sideOutputs)} '
+        .[] as $m
+        | select($outputs | any(. as $o
+            | if $o | startswith("desc:")
+              then $m.description | startswith($o | ltrimstr("desc:") | trim)
+              else $o == $m.name end))
+        | "\($m.name) \($m.dpmsStatus)"')"
+
+      if [ -z "$sides" ]; then
+        echo "movie-mode: no side monitors plugged in" >&2
+        exit 1
+      fi
+
+      # Any of them still on, they all go off. Otherwise they all come back.
+      if [[ "$sides" == *" true"* ]]; then action=off; else action=on; fi
+
+      while read -r name _; do
+        hyprctl dispatch "hl.dsp.dpms({ action = '$action', monitor = '$name' })" >/dev/null
+      done <<<"$sides"
+    '';
+  };
 in
 {
   xdg.desktopEntries.hypr-hotkeys = {
@@ -66,7 +100,18 @@ in
     settings.Keywords = "keybinds;shortcuts;keys;hyprland;";
   };
 
-  home.packages = [
+  xdg.desktopEntries.movie-mode = lib.mkIf (sideOutputs != [ ]) {
+    name = "Movie Mode";
+    genericName = "Side monitors off";
+    comment = "Turn every monitor but the main one off, or back on";
+    exec = "${movieMode}/bin/movie-mode";
+    icon = "video-display";
+    terminal = false;
+    categories = [ "Utility" ];
+    settings.Keywords = "movie;film;video;monitors;screens;dark;dpms;";
+  };
+
+  home.packages = lib.optional (sideOutputs != [ ]) movieMode ++ [
     hotkeys
     (pkgs.writeShellApplication {
       name = "hypr-popout";
