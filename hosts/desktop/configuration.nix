@@ -13,6 +13,7 @@
   imports = [
     ./hardware-configuration.nix
     ./fingerprint.nix
+    ./remote-access.nix
     ../../modules/common
     ../../modules/platforms/nixos
     ../../modules/profiles/desktop.nix

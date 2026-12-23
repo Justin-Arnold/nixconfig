@@ -15,6 +15,9 @@ in
     libsForQt5.qtstyleplugin-kvantum
     grimblast
     playerctl
+    # `waypipe ssh desktop <app>` runs a desktop app in a window here.
+    # Needs to be on both ends.
+    waypipe
   ];
 
   qt = {

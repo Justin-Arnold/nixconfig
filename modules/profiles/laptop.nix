@@ -59,5 +59,6 @@ in
     ../../home/apps/hypridle.nix
     ../../home/apps/hyprlock.nix
     ../../home/apps/power-mode.nix
+    ../../home/apps/desktop-screen.nix
   ];
 }
