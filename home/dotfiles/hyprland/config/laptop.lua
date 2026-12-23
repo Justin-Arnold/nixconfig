@@ -24,8 +24,3 @@ hl.bind(mod .. " + XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -d '*kbd
 hl.bind(mod .. " + SHIFT + B", hl.dsp.exec_cmd("/etc/profiles/per-user/justin/bin/power-mode toggle"), {
     description = "Switch Battery Saver on or off",
 })
-
--- Lock, hypridle runs hyprlock for it
-hl.bind(mod .. " + Escape", hl.dsp.exec_cmd("loginctl lock-session"), {
-    description = "Lock the screen",
-})

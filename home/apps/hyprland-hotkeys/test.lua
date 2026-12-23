@@ -212,8 +212,9 @@ check("sending a window to another workspace group is on Super + Shift",
       and has_line(shift, "Tab  →  Next workspace to send to (Tab mode)")
       and not ctrl:find("Send window"), shift)
 
-check("laptop binds are " .. (host.laptop and "there" or "only on laptops"),
-      (seen["shift+super+B"] and seen["super+Escape"] or false) == host.laptop)
+check("Super + Escape locks the screen", seen["super+Escape"])
+check("Super + Shift + B toggles Battery Saver only on laptops",
+      (seen["shift+super+B"] or false) == host.laptop)
 for _, key in ipairs({ "Down", "Up" }) do
     check("Super + Brightness " .. key .. " controls the keyboard light only on laptops",
           (seen["super+XF86MonBrightness" .. key] or false) == host.laptop)
