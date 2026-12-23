@@ -40,6 +40,7 @@ in {
     ../apps/aichat.nix
     ../apps/codex.nix
     ../apps/agent-clis.nix
+    ../apps/mailspring
   ];
 
   home.packages = [
