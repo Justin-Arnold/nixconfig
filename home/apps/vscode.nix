@@ -25,13 +25,12 @@ in
           tamasfe.even-better-toml
           streetsidesoftware.code-spell-checker
           dbaeumer.vscode-eslint
-          github.copilot-chat
           oderwat.indent-rainbow
           esbenp.prettier-vscode
           bradlc.vscode-tailwindcss
           arcticicestudio.nord-visual-studio-code
           jnoortheen.nix-ide
-          github.copilot
+          # Copilot and Copilot Chat are built into VS Code now.
           # From the gneiss flake input.
           gneiss.vscode
         ] ++ pkgs.vscode-utils.extensionsFromVscodeMarketplace [

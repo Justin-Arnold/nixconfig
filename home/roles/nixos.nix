@@ -15,12 +15,15 @@ let
 
   # Claude resets PATH at startup, so its stock xdg-open cannot find Home
   # Manager browsers. Use an absolute opener for validated HTTP(S) links.
-  browserCall = "u.shell.openExternal(i).catch(";
+  # urlVar is the minified name of the checked URL, and it changes between
+  # builds: 19.56994.1 calls it n.
+  urlVar = "n";
+  browserCall = "u.shell.openExternal(${urlVar}).catch(";
   browserCallWithGio = ''
-    (/^https?:[/][/]/i.test(i)
+    (/^https?:[/][/]/i.test(${urlVar})
       ? new Promise((resolve, reject) => process.getBuiltinModule("node:child_process").execFile(
-          "${claudeUrlOpener}", [i], error => error ? reject(error) : resolve()))
-      : u.shell.openExternal(i)).catch(
+          "${claudeUrlOpener}", [${urlVar}], error => error ? reject(error) : resolve()))
+      : u.shell.openExternal(${urlVar})).catch(
   '';
   patchBrowserCall = ''
     mapfile -t browserChunks < <(grep -rlF --include='*.js' ${lib.escapeShellArg browserCall} "$work/app/.vite/build")

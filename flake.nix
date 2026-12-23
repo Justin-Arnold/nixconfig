@@ -47,7 +47,7 @@
 
     # Apps for the desktops and Macs.
     deskport = {
-      url = "github:keithxc/deskport/v2.9.5";
+      url = "github:keithxc/deskport/v2.9.7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # renCal copies providers from this input into its package. 0.14.13 fixes
