@@ -162,6 +162,7 @@
   home-manager.users.justin = { ... }: {
     home.packages = [ pkgs.qemu_kvm ];
     imports = [
+      ./vicinae.nix
       ../../home/roles/provisioning-runner.nix
       ../../home/apps/skykeep
       ../../home/apps/deskport
