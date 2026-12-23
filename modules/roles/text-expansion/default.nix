@@ -64,5 +64,21 @@ in
     # Point both the daemon and the CLI at the generated configuration.
     systemd.user.services.espanso.environment.ESPANSO_CONFIG_DIR = configDir;
     environment.sessionVariables.ESPANSO_CONFIG_DIR = configDir;
+
+    # Espanso scans /dev/input only at startup. A reconnected keyboard gets
+    # a new device even if its event number is reused. Require a USB parent
+    # so Espanso's own virtual keyboard can't trigger a restart loop.
+    services.udev.extraRules = ''
+      ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", SUBSYSTEMS=="usb", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="espanso-reconnect.service"
+    '';
+    systemd.user.services.espanso-reconnect = {
+      description = "Rescan keyboards for Espanso after a USB keyboard connects";
+      serviceConfig = {
+        Type = "oneshot";
+        # Let a receiver's multiple input interfaces arrive together.
+        ExecStartPre = "${pkgs.coreutils}/bin/sleep 1";
+        ExecStart = "${config.systemd.package}/bin/systemctl --user try-restart espanso.service";
+      };
+    };
   };
 }
