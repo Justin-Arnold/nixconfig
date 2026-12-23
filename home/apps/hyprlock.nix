@@ -3,6 +3,7 @@
 let
   inherit (osConfig.systemProfile) palette;
   font = osConfig.systemProfile.fonts.primary.family;
+  fingerprint = osConfig.security.pam.services.hyprlock.fprintAuth;
   # hyprlock wants rgb(rrggbb)
   rgb = role: "rgb(${lib.removePrefix "#" palette.${role}})";
 in
@@ -13,7 +14,7 @@ in
       settings = {
         general = {
           hide_cursor = true;
-          ignore_empty_input = true;
+          ignore_empty_input = !fingerprint;
         };
 
         background = [
@@ -51,7 +52,7 @@ in
             font_color = rgb "fg";
             check_color = rgb "accent";
             fail_color = rgb "red";
-            placeholder_text = "Password";
+            placeholder_text = if fingerprint then "Password or Enter to scan" else "Password";
             fade_on_empty = false;
           }
         ];

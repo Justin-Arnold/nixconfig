@@ -12,6 +12,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./fingerprint.nix
     ../../modules/common
     ../../modules/platforms/nixos
     ../../modules/profiles/desktop.nix

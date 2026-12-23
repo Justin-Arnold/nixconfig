@@ -1,0 +1,36 @@
+--- a/libfprint/drivers/realtek/realtek.c
++++ b/libfprint/drivers/realtek/realtek.c
+@@ -134,4 +134,13 @@
+                        GError           *error)
+ {
++  /* Verification has already succeeded. A failed optional update must
++   * neither change that result nor cause repeated writes on this device. */
++  if (self->kensington && error)
++    {
++      fp_warn ("Kensington template update disabled until reprobe: %s", error->message);
++      self->kensington_updates = FALSE;
++      g_clear_error (&error);
++    }
++
+   if (error)
+     {
+@@ -403,5 +412,5 @@
+             {
+               fpi_device_verify_report (device, FPI_MATCH_SUCCESS, match, error);
+-              if (self->kensington)
++              if (self->kensington && !self->kensington_updates)
+                 fpi_ssm_jump_to_state (self->task_ssm, FP_RTK_VERIFY_NUM_STATES);
+               else
+@@ -1434,2 +1443,4 @@
+                      g_usb_device_get_pid (usb_dev) == 0x8228;
++  self->kensington_updates = self->kensington &&
++                             g_strcmp0 (g_getenv ("FP_KENSINGTON_UPDATE_TEMPLATE"), "1") == 0;
+   fpi_device_set_nr_enroll_stages (device, self->max_enroll_stage);
+--- a/libfprint/drivers/realtek/realtek.h
++++ b/libfprint/drivers/realtek/realtek.h
+@@ -171,4 +171,5 @@
+   gint            template_len;
+   gboolean        kensington;
++  gboolean        kensington_updates;
+   gboolean        host_bound;
+   guint8          host_uuid[HOST_UUID_LEN];
