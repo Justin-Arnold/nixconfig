@@ -55,8 +55,7 @@ in
       isServer = true;
     };
 
-    # Off until the first pulls have been watched and the previews work.
-    gadoeMirror.nightly = false;
+    gadoeMirror.nightly = true;
 
     # By id: with two disks the guest may name either one sda (disko.nix).
     boot.loader.grub.devices = lib.mkForce [ config.disko.devices.disk.main.device ];

@@ -47,6 +47,12 @@ let
     text = builtins.readFile ./pull.sh;
   };
 
+  health = pkgs.writeShellApplication {
+    name = "gadoe-mirror-health";
+    runtimeInputs = with pkgs; [ curl jq systemd ];
+    text = builtins.readFile ./health.sh;
+  };
+
   # After openfortivpn starts: wait for the tunnel, then route only the two servers through it.
   vpnUp = pkgs.writeShellApplication {
     name = "gadoe-mirror-vpn-up";
@@ -168,8 +174,35 @@ in
     };
   };
 
-  # 01:30 New York time, so the copies are fresh for cglt-previews' snapshots at 04:15. Off
-  # until Justin turns it on (gadoeMirror.nightly in configuration.nix).
+  # A separate timer also notices if the nightly timer was never started.
+  sops.secrets."kuma/mirror-push-url" = { };
+  systemd.services.gadoe-mirror-health = {
+    description = "Report mirror freshness and pull failures to Uptime Kuma";
+    after = [ "network-online.target" "gadoe-mirror-pull.timer" ];
+    wants = [ "network-online.target" ];
+    environment.MIRROR_ROOT = facts.mirrorRoot;
+    serviceConfig = {
+      Type = "oneshot";
+      User = facts.pullUser;
+      LoadCredential = "push-url:${secrets."kuma/mirror-push-url".path}";
+      ExecStart = "${health}/bin/gadoe-mirror-health ${lib.escapeShellArgs order}";
+      TimeoutStartSec = "90s";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      ProtectHome = true;
+      ProtectSystem = "strict";
+    };
+  };
+  systemd.timers.gadoe-mirror-health = {
+    wantedBy = lib.optional config.gadoeMirror.nightly "timers.target";
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "5min";
+      AccuracySec = "15s";
+    };
+  };
+
+  # 01:30 New York time, so the copies are fresh for cglt-previews' snapshots at 04:15 EST.
   systemd.timers.gadoe-mirror-pull = {
     wantedBy = lib.optional config.gadoeMirror.nightly "timers.target";
     timerConfig = {
