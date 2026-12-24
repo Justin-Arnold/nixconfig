@@ -67,7 +67,7 @@ for key, group in ipairs(groups) do
         "Go to workspace group (" .. group.name .. ")",
         "Send window to workspace group (" .. group.name .. ")")
 end
-bind_group(0, floating, "Toggle floating workspace", "Move window to floating workspace")
+bind_group("grave", floating, "Toggle floating workspace", "Move window to floating workspace")
 
 -- The floating workspace showing on the focused monitor, as its slot.
 local function shown_floating()

@@ -1,6 +1,6 @@
 -- https://wiki.hypr.land/Configuring/Basics/Workspace-Rules/
 
--- The floating workspaces, on Super + 0, are in workspace_navigation.lua.
+-- The floating workspaces, on Super + backtick, are in workspace_navigation.lua.
 local groups = require("hyprland.config.workspace_navigation")
 
 -- Groups with a monitor stay on it, the rest follow focus

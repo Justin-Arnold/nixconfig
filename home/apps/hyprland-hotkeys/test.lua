@@ -309,26 +309,34 @@ local function last()
 end
 
 check("the floating workspaces moved off F", not seen["super+F"] and not seen["shift+super+F"])
-check("the hint lists them on 0", has_line(super, "0  →  Toggle floating workspace")
-      and has_line(super, "0  →  Move window to floating workspace"), super)
+check("the floating workspaces moved off 0", not seen["super+0"] and not seen["shift+super+0"])
+check("the hint shows the backtick for both floating workspace actions",
+      has_line(super, "`  →  Toggle floating workspace")
+      and has_line(shift, "`  →  Move window to floating workspace"), super)
+
+for slot = 1, 3 do
+    local count = #dispatched
+    press(SUPER)
+    tap("SUPER + grave", slot)
+    check("Super + grave waits for Super release", #dispatched == count, last())
+    release(SUPER)
+    check("toggle floating workspace " .. slot, #dispatched == count + 1
+          and last() == "toggle floating-" .. slot, last())
+
+    press(SUPER)
+    press(SHIFT)
+    tap("SUPER + SHIFT + grave", slot)
+    release(SHIFT)
+    check("releasing Shift alone does not move the window", #dispatched == count + 1, last())
+    release(SUPER)
+    check("move window to floating workspace " .. slot, #dispatched == count + 2
+          and last() == "move special:floating-" .. slot, last())
+end
 
 press(SUPER)
-tap("SUPER + 0", 2)
-check("tapping Super + 0 twice picks nothing until Super is let go", last() == "nothing", last())
-release(SUPER)
-check("then shows the second floating workspace", last() == "toggle floating-2", last())
-
-press(SUPER)
-tap("SUPER + 0", 5)
+tap("SUPER + grave", 5)
 release(SUPER)
 check("more than three taps stops at the third", last() == "toggle floating-3", last())
-
-press(SUPER)
-press(SHIFT)
-tap("SUPER + SHIFT + 0")
-release(SHIFT)
-release(SUPER)
-check("Super + Shift + 0 tapped once moves the window to the first", last() == "move special:floating-1", last())
 
 press(SUPER)
 tap("SUPER + 1", 2)
@@ -336,15 +344,15 @@ release(SUPER)
 check("the screen groups still pick a workspace by taps", last() == "focus 2", last())
 
 press(SUPER)
-tap("SUPER + 0")
+tap("SUPER + grave")
 press(9)
 release(9)
 release(SUPER)
 check("Escape still cancels a pick", last() == "focus 2", last())
 
 tap("SUPER + F12")
-tap("SUPER + 0")
-check("in Tab mode Super + 0 shows the first floating workspace at once", last() == "toggle floating-1", last())
+tap("SUPER + grave")
+check("in Tab mode Super + grave shows the first floating workspace at once", last() == "toggle floating-1", last())
 shown_special = { name = "special:floating-1" }
 tap("SUPER + Tab")
 check("and Super + Tab steps to the next while one is showing", last() == "toggle floating-2", last())
