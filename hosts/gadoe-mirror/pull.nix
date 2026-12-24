@@ -49,7 +49,7 @@ let
 
   health = pkgs.writeShellApplication {
     name = "gadoe-mirror-health";
-    runtimeInputs = with pkgs; [ curl jq systemd ];
+    runtimeInputs = with pkgs; [ coreutils curl jq systemd ];
     text = builtins.readFile ./health.sh;
   };
 
