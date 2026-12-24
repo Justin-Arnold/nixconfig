@@ -167,6 +167,7 @@
       ../../home/roles/provisioning-runner.nix
       ../../home/apps/skykeep
       ../../home/apps/deskport
+      ../../home/apps/mail-triage
     ];
     skykeep = {
       enable = true;

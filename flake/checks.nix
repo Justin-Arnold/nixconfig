@@ -67,6 +67,7 @@ lib.genAttrs systems (system:
     music-ingest = import ../hosts/music/music-ingest/check.nix { inherit pkgs; };
     notes-mcp = import ../modules/roles/hermes-agents/notes-mcp/check.nix { inherit pkgs; };
     jev-mcp = import ../modules/roles/hermes-agents/jev-mcp/check.nix { inherit pkgs; };
+    mail-triage = import ../home/apps/mail-triage/check.nix { inherit pkgs; };
     paperclip-mcp = import ../modules/roles/hermes-agents/paperclip-mcp/check.nix { inherit pkgs; };
     websearch-mcp = import ../modules/roles/hermes-agents/websearch-mcp/check.nix { inherit pkgs; };
     lab-mcp = import ../modules/roles/hermes-agents/lab-mcp/check.nix { inherit pkgs; };
