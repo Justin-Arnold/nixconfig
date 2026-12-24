@@ -69,13 +69,18 @@ in
     };
   };
 
-  # My keys on GitHub, so whichever one the MacBook pushes with gets in too.
-  # The middle one is the Mac Mini key, ~/.ssh/id_ed25519 here.
-  users.users.${username}.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKYu/uoIOEs8V+3yzEmGQ/y6KbmTWFqr+YDHoh25OZAD"
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA80MbGDPmyq9NruBH2oS0vVzFDXSH0oT+YqxrIW89Da hello@justin-arnold.com"
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJTsFVVq2TaFtLaITiKwIHvxXHnhXBdg9a1pY8GdNJIT"
-  ];
+  users.users.${username}.openssh.authorizedKeys = {
+    # The laptop's dedicated login key is held by the 1Password SSH agent.
+    keyFiles = [ ../macbook/desktop.pub ];
+
+    # My keys on GitHub, so whichever one the MacBook pushes with gets in too.
+    # The middle one is the Mac Mini key, ~/.ssh/id_ed25519 here.
+    keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKYu/uoIOEs8V+3yzEmGQ/y6KbmTWFqr+YDHoh25OZAD"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA80MbGDPmyq9NruBH2oS0vVzFDXSH0oT+YqxrIW89Da hello@justin-arnold.com"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJTsFVVq2TaFtLaITiKwIHvxXHnhXBdg9a1pY8GdNJIT"
+    ];
+  };
 
   environment.systemPackages = [ start ];
 

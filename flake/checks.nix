@@ -52,6 +52,13 @@ lib.genAttrs systems (system:
       python3 -B -m unittest -v test_meetings
       touch "$out"
     '';
+    macbook-suspend = pkgs.runCommand "macbook-suspend-tests" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+      cp ${../hosts/macbook/suspend-battery.py} suspend_battery.py
+      cp ${../hosts/macbook/suspend-test.py} test_suspend.py
+      cp ${../home/apps/hypridle-suspend.sh} idle.sh
+      python3 -B -m unittest -v test_suspend
+      touch "$out"
+    '';
     macbook-cpu-power = pkgs.runCommand "macbook-cpu-power-tests" { } ''
       bash ${../hosts/macbook/cpu-power-test.sh} ${../hosts/macbook/cpu-power.sh}
       touch "$out"

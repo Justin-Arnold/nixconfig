@@ -6,6 +6,13 @@ if not host.laptop then
     return
 end
 
+-- Also switch workspaces with four fingers, alongside input.lua's three.
+hl.gesture({
+    fingers = 4,
+    direction = "horizontal",
+    action = "workspace",
+})
+
 local mod = keybindings.main_mod
 
 -- The MacBook sends screen brightness keys for F1/F2 without Fn.

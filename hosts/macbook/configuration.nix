@@ -10,6 +10,7 @@ in
     ./hardware-configuration.nix
     ./asahi.nix
     ./cpu-power.nix
+    ./suspend-battery.nix
     ./experimental.nix
     ../../modules/common
     ../../modules/platforms/nixos
@@ -39,6 +40,10 @@ in
     ];
     # Default workspace groups, they just follow focus
   };
+
+  # The 476 MiB EFI partition also holds Asahi firmware and m1n1.
+  # Leave room for three distinct kernel and initrd pairs.
+  boot.loader.systemd-boot.configurationLimit = 3;
 
   ############################################################
   ## Keyboard

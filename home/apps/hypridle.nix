@@ -1,15 +1,12 @@
 # Dim, lock and suspend when the laptop's left alone
 { config, lib, osConfig, pkgs, ... }:
 let
-  # Exits 0 when on battery
-  onBattery = pkgs.writeShellScript "on-battery" ''
-    for supply in /sys/class/power_supply/*; do
-      if [ "$(cat "$supply/type" 2>/dev/null)" = Mains ] \
-        && [ "$(cat "$supply/online" 2>/dev/null)" = 1 ]; then
-        exit 1
-      fi
-    done
-  '';
+  idleSuspend = pkgs.writeShellApplication {
+    name = "hypridle-suspend";
+    runtimeInputs = [ pkgs.coreutils pkgs.glib pkgs.systemd ];
+    text = builtins.readFile ./hypridle-suspend.sh;
+  };
+  idleService = action: "${pkgs.systemd}/bin/systemctl --user --no-block ${action} hypridle-suspend.service";
 
   keyboard = "brightnessctl -d '*kbd_backlight*'";
   # Dispatchers are Lua with the Lua config
@@ -17,13 +14,24 @@ let
 in
 {
   config = lib.mkIf osConfig.systemProfile.hasGui {
+    # Only watch for power changes while the 15-minute rule is active.
+    systemd.user.services.hypridle-suspend = {
+      Unit = {
+        Description = "Suspend on battery while Hypridle is idle";
+        StopPropagatedFrom = [ "hypridle.service" ];
+        Requisite = [ "hypridle.service" ];
+        After = [ "hypridle.service" ];
+      };
+      Service.ExecStart = lib.getExe idleSuspend;
+    };
+
     services.hypridle = {
       enable = true;
       settings = {
         general = {
           lock_cmd = "pidof hyprlock || hyprlock";
           before_sleep_cmd = "loginctl lock-session";
-          after_sleep_cmd = dpms "on" + lib.optionalString (config.systemd.user.services ? wayle-meetings)
+          after_sleep_cmd = idleService "stop" + "; " + dpms "on" + lib.optionalString (config.systemd.user.services ? wayle-meetings)
             "; ${pkgs.systemd}/bin/systemctl --user start --no-block wayle-meetings.service";
         };
 
@@ -52,7 +60,8 @@ in
           # Suspend at 15 min, only on battery
           {
             timeout = 900;
-            on-timeout = "${onBattery} && systemctl suspend";
+            on-timeout = idleService "start";
+            on-resume = idleService "stop";
           }
         ];
       };

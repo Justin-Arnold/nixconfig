@@ -55,7 +55,8 @@ let
         rm -f "$saved"
       }
 
-      apply() {
+      # Close fd 9 on every return, before the long-lived monitor starts.
+      apply() (
         exec 9>"$run/power-mode.lock"
         flock 9
         local profile previous
@@ -69,7 +70,7 @@ let
         if [[ $profile == power-saver || $previous == power-saver ]]; then
           hyprctl reload >/dev/null || true
         fi
-      }
+      )
 
       case "''${1:-}" in
         toggle)

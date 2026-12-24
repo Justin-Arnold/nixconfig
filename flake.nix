@@ -63,7 +63,12 @@
     };
     zen-browser.url = "github:0xc000022070/zen-browser-flake";
     _1password-shell-plugins.url = "github:1Password/shell-plugins";
-    codex-desktop-linux.url = "github:ilysenko/codex-desktop-linux";
+    # Codex loads the host Mesa driver. An older glibc can leave it
+    # rendering in software when the driver needs newer symbols.
+    codex-desktop-linux = {
+      url = "github:ilysenko/codex-desktop-linux";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     codex-cli-nix.url = "github:sadjow/codex-cli-nix/main";
     claude-desktop = {
       url = "github:aaddrick/claude-desktop-debian";

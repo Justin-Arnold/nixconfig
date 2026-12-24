@@ -101,6 +101,11 @@ in {
       StrictHostKeyChecking = "yes";
       UserKnownHostsFile = "${workbenchKnownHosts}";
     };
+    # Offer only the matching 1Password key for the shared desktop alias.
+    settings.desktop = lib.mkIf (osConfig.systemProfile.flakeName == "macbook") {
+      IdentityFile = "${../../hosts/macbook/desktop.pub}";
+      IdentitiesOnly = true;
+    };
     # Git over SSH to forge, where the vault's history is read. Only the
     # desktop's own key, which Forgejo has as "Desktop", none of 1Password's.
     # forge's host key is pinned from its facts, so a rebuilt forge with a new
