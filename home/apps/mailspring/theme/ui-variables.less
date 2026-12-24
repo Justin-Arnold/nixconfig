@@ -1,0 +1,256 @@
+// Mailspring's Dark theme in the system profile's colors. default.nix fills in
+// each role in double braces from the palette, so this follows
+// systemProfile.theme.
+//
+// It's built the way Mailspring's own Nightfall is: Dark's variables and
+// fixes, then new colors. Content sits on bg and the panels around it on
+// bg-subtle, as in Gneiss's other ports. The accent is kept for the small
+// things you act on, like the keyboard cursor, checkboxes and main buttons.
+// Rows and menus are picked out in gray, not an accent tint.
+
+// Mailspring's base variables first, as Dark's own file starts, though Dark
+// imports them too. LESS keeps one import of a file and skips the rest.
+// Mailspring reads imports in order, so it keeps Dark's, but lessc keeps
+// whichever it finishes first: ui-mixins' copy, after these colors. Importing
+// them here keeps the result the same either way.
+@import 'base/ui-variables';
+
+// A theme outside Mailspring can't reach Dark from its own folder, but the
+// light theme's styles folder is always on the import path, and following
+// that path's `..` steps leads to Dark.
+@import '../../ui-dark/styles/ui-variables';
+
+// Grays. Dark's scale runs down from white; @white is the darkest.
+@white: {{bg}};
+@black: {{bg}};
+
+// The accent. Mailspring's option to follow the system's accent still changes
+// it here, but not where the hex is used below: Mailspring runs LESS color
+// functions on those, which can't take a CSS variable.
+@accent-primary: var(--system-accent, {{accent}});
+@component-active-color: @accent-primary;
+
+// Surfaces: content on bg, the panels around it on bg-subtle
+@background-primary: {{bg}};
+@background-off-primary: {{bg}};
+@background-secondary: {{bg-subtle}};
+@background-tertiary: {{elevated}};
+
+@toolbar-background-color: {{bg-subtle}};
+@panel-background-color: {{bg-subtle}};
+@source-list-bg: {{bg-subtle}};
+@source-list-inset-bg: {{bg-subtle}};
+@side-panel-bg: {{bg-subtle}};
+
+@border-color-primary: {{border}};
+@border-color-secondary: {{border}};
+@border-color-tertiary: {{border-strong}};
+@border-color-divider: {{border}};
+
+// Status colors
+@color-info: {{blue}};
+@color-success: {{green}};
+@color-warning: {{yellow}};
+@color-error: {{red}};
+@color-danger: {{red}};
+
+@background-color-info: {{elevated}};
+@background-color-success: {{green}};
+@background-color-warning: {{yellow}};
+@background-color-error: {{red}};
+@background-color-pending: {{fg-faint}};
+
+// Text
+@text-color: {{fg}};
+@text-color-subtle: {{fg-muted}};
+@text-color-very-subtle: {{fg-faint}};
+@text-color-inverse: {{fg}};
+@text-color-inverse-subtle: {{fg-muted}};
+@text-color-inverse-very-subtle: {{fg-faint}};
+@text-color-heading: {{fg}};
+@text-color-selected: {{fg}};
+@component-active-bg: {{fg}};
+
+// Links in blue, a step calmer than the accent, with the accent on hover
+@text-color-link: {{blue}};
+@text-color-link-hover: @accent-primary;
+@text-color-link-active: @accent-primary;
+
+// Found text in gray, the current match in the accent
+@text-color-search-match: {{border}};
+@text-color-search-current-match: {{accent}};
+
+// Buttons
+@btn-default-bg-color: {{elevated}};
+@btn-default-text-color: {{fg}};
+@btn-border-color: {{border}};
+@btn-icon-color: {{fg-muted}};
+@btn-emphasis-bg-color: {{accent}};
+@btn-emphasis-text-color: {{on-accent}};
+@btn-action-bg-color: {{green}};
+@btn-action-text-color: {{on-accent}};
+@btn-danger-bg-color: {{red}};
+@btn-danger-text-color: {{fg}};
+
+// Dropdowns, inputs and menus
+@dropdown-default-bg-color: {{elevated}};
+@dropdown-default-text-color: {{fg}};
+@dropdown-default-border-color: {{border}};
+
+@input-bg: {{bg}};
+@input-bg-disabled: {{bg-subtle}};
+@input-border-color: {{border}};
+@input-border-color-blurred: {{border}};
+
+@menu-item-color-hover: {{selection}};
+@menu-item-color-selected: {{accent}};
+@menu-text-color-selected: {{on-accent}};
+
+// The thread list. Selected and open threads are gray; the keyboard cursor
+// keeps the accent (below).
+@list-bg: {{bg}};
+@list-border: {{bg-subtle}};
+@list-hover-bg: {{bg-subtle}};
+@list-unread-bg: {{bg}};
+@list-selected-bg: {{selection}};
+@list-selected-color: {{fg}};
+@list-selected-border: {{selection}};
+@list-focused-bg: {{selection}};
+@list-focused-color: {{fg}};
+@list-focused-border: {{selection}};
+
+// Fixes for the colors Dark sets outside its variables, after Dark's own
+
+// Mailspring darkens a row on hover, which here would go past bg.
+.list-container .list-item:not(.selected):not(.focused):hover {
+  background: @list-hover-bg;
+}
+// The quick actions on a hovered row fade in over the same color.
+.thread-list .list-item:hover .list-column-HoverActions .inner {
+  background-image: linear-gradient(
+    to right,
+    fade(@list-hover-bg, 0%) 0%,
+    @list-hover-bg 50%,
+    @list-hover-bg 100%
+  );
+}
+
+.list-tabular .list-tabular-item.keyboard-cursor {
+  border-left-color: @accent-primary;
+}
+
+.thread-list .list-item:not(.unread):not(.selected):not(.focused),
+.contact-list .list-item:not(.selected):not(.focused) {
+  color: {{fg-muted}};
+}
+
+// Dark's reminders are purple; these are gray with a magenta heading.
+.thread-list .list-item.thread-list-reminder-item {
+  background-color: {{bg-subtle}};
+
+  &.unread {
+    background-color: {{bg-subtle}};
+    &:not(.focused):not(.selected) {
+      background-color: {{bg-subtle}};
+    }
+  }
+}
+
+.send-reminders-header {
+  color: {{magenta}};
+  background: {{bg-subtle}};
+  border-bottom: 1px solid {{border}};
+}
+
+// Dark goes black when the window loses focus; this goes to bg.
+body.is-blurred .sheet-toolbar-container {
+  background: {{bg}};
+}
+
+search-match.current-match,
+.search-match.current-match {
+  color: {{on-accent}};
+}
+
+// The unread dot, the important tag and the star are colored pictures. Here
+// each picture is only a shape, cut out of a palette color: the accent for
+// unread, yellow for important and starred, and grays for a tag or star
+// that's off, as shown on hover. Mailspring whitens them on the open row,
+// which suits Dark's colored row but not this gray one, so they keep their
+// color there.
+
+.thread-list .thread-icon.thread-icon-unread:not(:hover),
+.draft-list .thread-icon.thread-icon-unread:not(:hover) {
+  background-image: none;
+  background-color: {{accent}};
+  mask-image: url(../static/images/thread-list/icon-unread-@2x.png);
+  mask-position: center;
+  mask-size: 15px;
+  mask-repeat: no-repeat;
+}
+
+// Same selectors as Mailspring's, in the same order, so each one wins
+.mail-important-icon {
+  background-image: none;
+  background-color: {{fg-faint}};
+  mask-image: url(../static/images/important/Icon-Important-Hover@2x.png);
+  mask-position: center;
+  mask-size: 16px;
+  mask-repeat: no-repeat;
+}
+.mail-important-icon.enabled.active {
+  background-image: none;
+  background-color: {{yellow}};
+  mask-image: url(../static/images/important/Icon-Important-Active@2x.png);
+}
+.mail-important-icon.enabled:hover {
+  background-image: none;
+  background-color: {{fg-muted}};
+  mask-image: url(../static/images/important/Icon-Important-HoverActive@2x.png);
+}
+.mail-important-icon.enabled.active:hover {
+  background-image: none;
+  background-color: {{yellow}};
+  mask-image: url(../static/images/important/Icon-Important-Active@2x.png);
+}
+
+// Stars, starred and on hover. Dark inverts the gray outlines, which would
+// change their color.
+.thread-list .thread-icon.thread-icon-star,
+.thread-list .thread-icon-star:hover {
+  background-image: none;
+  background-color: {{yellow}};
+  mask-image: url(../static/images/thread-list/icon-star-@2x.png);
+  mask-position: center;
+  mask-size: 16px;
+  mask-repeat: no-repeat;
+}
+.thread-list .list-item:hover .thread-icon-none,
+.thread-list .thread-icon-star-on-hover:hover {
+  background-image: none;
+  background-color: {{fg-faint}};
+  mask-image: url(../static/images/thread-list/icon-star-hover-@2x.png);
+  mask-position: center;
+  mask-size: 16px;
+  mask-repeat: no-repeat;
+  filter: none;
+}
+.thread-list .list-item:hover .thread-icon-none:hover {
+  background-image: none;
+  background-color: {{fg-muted}};
+  mask-image: url(../static/images/thread-list/icon-star-action-hover-@2x.png);
+}
+
+.thread-list .focused .thread-icon.thread-icon-unread,
+.draft-list .focused .thread-icon.thread-icon-unread,
+.thread-list.handler-split .list-item.selected .thread-icon.thread-icon-unread,
+.thread-list .focused .thread-icon.thread-icon-star,
+.thread-list.handler-split .list-item.selected .thread-icon.thread-icon-star,
+.thread-list .focused .thread-icon-star-on-hover:hover,
+.thread-list.handler-split .list-item.selected .thread-icon-star-on-hover:hover,
+.thread-list.handler-split .list-item.selected .thread-icon-none,
+.thread-list .focused .mail-important-icon,
+.draft-list .focused .mail-important-icon,
+.thread-list.handler-split .list-item.selected .mail-important-icon {
+  filter: none;
+}

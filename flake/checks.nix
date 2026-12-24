@@ -26,6 +26,17 @@ let
     in lib.genAttrs [ "colors" "displays" "host" ] (name:
       config.home-manager.users.${config.systemProfile.username}
         .xdg.configFile."hypr/hyprland/data/${name}.lua".text);
+
+  # A host's Mailspring theme: its files by their path in the theme's folder,
+  # as text.
+  mailspringTheme = host:
+    let
+      config = self.nixosConfigurations.${host}.config;
+      dir = "Mailspring/packages/ui-system-profile/";
+    in
+    lib.mapAttrs' (path: file: lib.nameValuePair (lib.removePrefix dir path) file.text)
+      (lib.filterAttrs (path: _: lib.hasPrefix dir path)
+        config.home-manager.users.${config.systemProfile.username}.xdg.configFile);
 in
 lib.genAttrs systems (system:
   let
@@ -96,4 +107,10 @@ lib.genAttrs systems (system:
     agents-packages = import ../hosts/agents/packages-check.nix { inherit pkgs; };
     # The agents' browser tools on workbench, in Chromium.
     browser-tools = import ../hosts/workbench/tests/browser-tools-check.nix { inherit pkgs; };
+    # The desktop's Mailspring theme, compiled as Mailspring compiles it.
+    # Mailspring is only on the Linux machines.
+    mailspring-theme = import ../home/apps/mailspring/check.nix {
+      inherit pkgs lib;
+      files = mailspringTheme "desktop";
+    };
   })
