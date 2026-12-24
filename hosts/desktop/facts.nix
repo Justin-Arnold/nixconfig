@@ -1,5 +1,5 @@
 # What the machines that reach the desktop need: its address and its SSH host
-# key. home/roles/nixos.nix pins the key, like workbench's.
+# key. home/apps/desktop-development pins the key on Linux and macOS.
 {
   # From Kea on OPNsense. It needs a reservation for eno1's MAC to stay put.
   address = "10.0.0.139";

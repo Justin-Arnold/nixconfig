@@ -166,6 +166,7 @@
       ./vicinae.nix
       ../../home/roles/provisioning-runner.nix
       ../../home/apps/pomodoro.nix
+      ../../home/apps/desktop-development/snapshots.nix
       ../../home/apps/skykeep
       ../../home/apps/deskport
     ];

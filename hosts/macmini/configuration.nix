@@ -31,8 +31,12 @@
       };
     };
   };
+  # Codex runs inside the ChatGPT app on macOS.
+  homebrew.casks = [ "chatgpt" ];
+
   home-manager.users.justin = { ... }: {
     imports = [
+      ../../home/apps/desktop-development
       ../../home/roles/provisioning-runner.nix
     ];
   };

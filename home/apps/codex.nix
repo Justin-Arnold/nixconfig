@@ -16,10 +16,6 @@ let
     })
     else codexCliUpstream;
 in {
-  imports = [
-    inputs.codex-desktop-linux.homeManagerModules.default
-  ];
-
   # Merged into Codex's own config.toml, which it and the desktop app write
   # to as well. The MCP servers come from programs.mcp (agent-clis.nix).
   programs.codex = {
@@ -27,19 +23,6 @@ in {
     package = codexCli;
     mutableSettings = true;
     enableMcpIntegration = true;
-  };
-
-  programs.codexDesktopLinux = {
-    enable = true;
-    
-    computerUseUi.enable = true;
-    remoteControl.enable = false;
-    remoteMobileControl.enable = true;
-
-    linuxFeatures = [
-      "appshots"
-      "open-target-discovery"
-      "frameless-titlebar"
-    ];
+    skills.qa-swarm = ../skills/qa-swarm;
   };
 }

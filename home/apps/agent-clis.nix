@@ -16,10 +16,6 @@
 let
   cfg = config.agentClis;
 
-  sharedSkills = {
-    qa-swarm = ../skills/qa-swarm;
-  };
-
   # Paperclip's own MCP server, the release the agents use.
   paperclipMcpServer = pkgs.callPackage ../../modules/roles/hermes-agents/paperclip-mcp/package.nix { };
 
@@ -65,13 +61,11 @@ in
 
   config = lib.mkMerge [
     {
-      programs.codex.skills = sharedSkills;
-
       programs.claude-code = {
         enable = true;
         package = pkgs.claude-code;
         enableMcpIntegration = true;
-        skills = sharedSkills;
+        inherit (config.programs.codex) skills;
       };
 
       # Merged into agy's own files, which it writes to as well.

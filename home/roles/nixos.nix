@@ -4,8 +4,6 @@ let
   forgeKnownHosts = pkgs.writeText "forge-known-hosts" "${forge.domain} ${forge.sshHostKey}\n";
   workbench = import ../../hosts/workbench/facts.nix;
   workbenchKnownHosts = pkgs.writeText "workbench-known-hosts" "workbench,${workbench.address} ${workbench.sshHostKey}\n";
-  desktop = import ../../hosts/desktop/facts.nix;
-  desktopKnownHosts = pkgs.writeText "desktop-known-hosts" "desktop,${desktop.address} ${desktop.sshHostKey}\n";
 
   claudeDesktop = inputs.claude-desktop.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop;
 
@@ -43,11 +41,24 @@ in {
   imports = [
     ../apps/hyprshell.nix
     ../apps/aichat.nix
-    ../apps/codex.nix
+    inputs.codex-desktop-linux.homeManagerModules.default
+    ../apps/desktop-development
     ../apps/agent-clis.nix
     ../apps/mailspring
     ../apps/gtk.nix
   ];
+
+  programs.codexDesktopLinux = {
+    enable = true;
+    computerUseUi.enable = true;
+    remoteControl.enable = false;
+    remoteMobileControl.enable = true;
+    linuxFeatures = [
+      "appshots"
+      "open-target-discovery"
+      "frameless-titlebar"
+    ];
+  };
 
   home.packages = [
     pkgs.luarocks
@@ -61,8 +72,6 @@ in {
   ];
 
   programs.ssh = {
-    enable = true;
-    enableDefaultConfig = false;
     settings."*" = {
       ForwardAgent = false;
       AddKeysToAgent = "no";
@@ -91,16 +100,6 @@ in {
       User = "justin";
       StrictHostKeyChecking = "yes";
       UserKnownHostsFile = "${workbenchKnownHosts}";
-    };
-    # The desktop, from the laptop over the home VPN
-    # (hosts/desktop/remote-access.nix). Its host key is pinned once it has one.
-    settings.desktop = {
-      header = "Host desktop ${desktop.address}";
-      HostName = desktop.address;
-      User = "justin";
-    } // lib.optionalAttrs (desktop.sshHostKey != null) {
-      StrictHostKeyChecking = "yes";
-      UserKnownHostsFile = "${desktopKnownHosts}";
     };
     # Git over SSH to forge, where the vault's history is read. Only the
     # desktop's own key, which Forgejo has as "Desktop", none of 1Password's.

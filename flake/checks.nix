@@ -103,6 +103,9 @@ lib.genAttrs systems (system:
       (builtins.unsafeDiscardStringContext example.config.system.build.toplevel.drvPath)))
     examples
   // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
+    desktop-development = import ../home/apps/desktop-development/check.nix {
+      inherit pkgs lib self;
+    };
     # What the agents run, which only ever runs on Linux.
     agents-packages = import ../hosts/agents/packages-check.nix { inherit pkgs; };
     # The agents' browser tools on workbench, in Chromium.
