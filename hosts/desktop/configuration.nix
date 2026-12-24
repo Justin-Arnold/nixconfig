@@ -165,6 +165,7 @@
     imports = [
       ./vicinae.nix
       ../../home/roles/provisioning-runner.nix
+      ../../home/apps/pomodoro.nix
       ../../home/apps/skykeep
       ../../home/apps/deskport
     ];
