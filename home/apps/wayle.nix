@@ -17,13 +17,17 @@ let
       primary = palette.accent;
     };
 
+  homeVpn = osConfig.systemProfile.hostname == "macbook";
+  # The VPN toggle belongs beside the network controls.
   left = [ "dashboard" "hyprland-workspaces" ]
-    ++ map (module: "custom-${module.id}") (config.services.wayle.settings.modules.custom or [ ]);
+    ++ map (module: "custom-${module.id}") (lib.filter (module: module.id != "home-vpn")
+      (config.services.wayle.settings.modules.custom or [ ]));
   # One network menu follows the active connection (including a docked laptop).
   right = [
     "systray"
     { name = "status"; modules = [ "bluetooth" "network" "volume" ]; }
-  ] ++ lib.optional osConfig.systemProfile.isLaptop "battery"
+  ] ++ lib.optional homeVpn "custom-home-vpn"
+    ++ lib.optional osConfig.systemProfile.isLaptop "battery"
     ++ [ "clock" "notifications" ];
 
   # Roles follow the selected theme. The dashboard uses the same accent for
@@ -140,6 +144,7 @@ in
       modules.network = compact // lib.optionalAttrs (!osConfig.systemProfile.isLaptop) {
         wifi-offline-icon = "cm-wired-disconnected-symbolic";
       };
+      modules.custom = lib.optional homeVpn (import ./home-vpn.nix { inherit pkgs lib; });
       modules.volume = compact;
       modules.notifications = neutral;
       modules.clock = neutral // {

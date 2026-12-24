@@ -1,6 +1,6 @@
 # 2021 16" MacBook Pro (M1 Max) running Asahi. macOS is still installed for
 # firmware updates. Install and rollback steps are in the vault's macbook note.
-{ config, ... }:
+{ config, pkgs, ... }:
 let
   # The notch rows are blacked out unless the notch option is on
   panel = if config.macbook.experimental.notch then "3456x2234" else "3456x2160";
@@ -54,6 +54,10 @@ in
   ############################################################
   ## Apps
   ############################################################
+  # NetworkManager owns the on-demand VPN profile and its key. Use wg
+  # to check the last handshake and transfer counters.
+  environment.systemPackages = [ pkgs.wireguard-tools ];
+
   # My file manager. Its flake builds for arm too.
   modules.apps.phyle.enable = true;
 
