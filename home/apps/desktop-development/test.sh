@@ -49,15 +49,27 @@ mkdir -p "$HOME/code/demo/local/app/database/data"
 echo skip > "$HOME/code/demo/local/app/database/data/live"
 echo skip > "$HOME/.codex/auth.json"
 echo transcript > "$HOME/.codex/sessions/example.jsonl"
+mkdir -p "$HOME/.claude/projects/-home-justin-nixconfig/memory" "$HOME/.claude/remote/run" "$HOME/.config/Claude/claude-code-sessions"
+echo transcript > "$HOME/.claude/projects/-home-justin-nixconfig/example.jsonl"
+echo memory > "$HOME/.claude/projects/-home-justin-nixconfig/memory/MEMORY.md"
+echo session > "$HOME/.config/Claude/claude-code-sessions/example.json"
+echo skip > "$HOME/.claude/.credentials.json"
+echo skip > "$HOME/.claude/remote/run/token"
+echo skip > "$HOME/.claude.json"
 sqlite3 "$HOME/.codex/state_5.sqlite" 'create table t as select 42 as n'
 desktop-snapshots backup
 desktop-snapshots check --read-data
 desktop-snapshots restore latest --target "$PWD/restored"
-for file in nixconfig/.git/HEAD code/demo/wip .codex/sessions/example.jsonl; do
+for file in nixconfig/.git/HEAD code/demo/wip .codex/sessions/example.jsonl \
+  .claude/projects/-home-justin-nixconfig/{example.jsonl,memory/MEMORY.md} \
+  .config/Claude/claude-code-sessions/example.json; do
   cmp "$HOME/$file" "$PWD/restored$HOME/$file"
 done
 [[ $(sqlite3 -readonly restored/codex-db/state_5.sqlite 'select n from t') == 42 ]]
 [[ ! -e restored$HOME/.codex/auth.json ]]
+for file in .claude/.credentials.json .claude/remote/run/token .claude.json; do
+  [[ ! -e restored$HOME/$file ]]
+done
 [[ ! -e restored$HOME/code/demo/node_modules/dep ]]
 [[ ! -e restored$HOME/code/demo/local/app/database/data/live ]]
 [[ -z $(ls -A "$XDG_RUNTIME_DIR") ]]

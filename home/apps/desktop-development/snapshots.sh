@@ -36,6 +36,15 @@ for path in "$HOME/Projects" "$codex"/{archived_sessions,attachments,generated_i
   if [[ -e $path ]]; then paths+=("$path"); fi
 done
 
+# Claude Code's sessions from every computer end up here too: transcripts,
+# memory, edit history and the app's list of Code sessions. Also an
+# allowlist, so its login, ~/.claude.json and its backups, and the app's
+# token in ~/.claude/remote stay out.
+claude="$HOME/.claude"
+for path in "$claude"/{projects,plans,file-history,uploads,history.jsonl} "$HOME/.config/Claude/claude-code-sessions"; do
+  if [[ -e $path ]]; then paths+=("$path"); fi
+done
+
 # Keep plaintext staging private and short-lived. The relative path puts
 # the consistent database copies under /codex-db in every snapshot.
 stage=$(mktemp -d "${XDG_RUNTIME_DIR:?}/desktop-snapshots.XXXXXXXX")

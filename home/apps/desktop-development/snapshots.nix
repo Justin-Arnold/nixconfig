@@ -17,7 +17,7 @@ in
   home.packages = [ snapshots ];
 
   systemd.user.services.desktop-snapshots = {
-    Unit.Description = "Encrypted local snapshots of development work and Codex history";
+    Unit.Description = "Encrypted local snapshots of development work and Codex and Claude history";
     Service = {
       Type = "oneshot";
       ExecStart = "${snapshots}/bin/desktop-snapshots backup";

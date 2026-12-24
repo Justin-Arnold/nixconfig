@@ -1,6 +1,8 @@
 # Claude Code's machine-wide settings, which win over anything in a user's
-# own ~/.claude. For now they only stop it signing my commits and pull
-# requests: no Co-Authored-By trailer, no "Generated with Claude Code" line.
+# own ~/.claude. They stop it signing my commits and pull requests: no
+# Co-Authored-By trailer, no "Generated with Claude Code" line. And they keep
+# sessions for ten years, not 30 days, now the desktop holds them for every
+# computer. There's no "never" (0 is refused).
 { lib, config, ... }:
 
 let
@@ -18,6 +20,7 @@ in {
   config = lib.mkIf cfg.enable {
     environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
       attribution = { commit = ""; pr = ""; };
+      cleanupPeriodDays = 3650;
     };
   };
 }
